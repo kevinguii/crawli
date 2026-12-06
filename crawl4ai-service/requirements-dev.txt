@@ -8,3 +8,14 @@ beautifulsoup4==4.15.0
 lxml==6.2.1
 pytest==9.2.0
 ruff==0.17.6
+
+# Endpoint tests (tests/test_endpoints.py) import main.py and call it through
+# FastAPI's TestClient. main.py needs these at import time; crawl4ai, playwright
+# and litellm are imported lazily, so they stay out (the tests mock them).
+# Versions match requirements.lock so tests run on what the image ships.
+fastapi==0.165.2
+pydantic==2.14.4
+cachetools==8.0.5
+python-dotenv==1.2.4
+httpx2==2.18.0       # TestClient's HTTP transport (Starlette deprecated plain httpx)
+pytest-mock==3.17.0  # the `mocker` fixture

@@ -147,6 +147,9 @@ Fixed 2026-07-25 for the luxury set: `filterAuthentic()` in `app/api/compare/ref
 
 ## Recent changes
 
+**2026-12-06: Endpoint tests for the sidecar (TestClient + mocked Playwright/Firecrawl/LLM)**
+`crawl4ai-service/tests/test_endpoints.py` adds 7 tests that hit `/health`, `/scrape-search` and `/expand-query` over HTTP, with the browser render, Firecrawl and `litellm` replaced by `mocker.patch`. Closes the gap where all 48 existing tests were pure-function unit tests. Details: [`docs/DEVOPS_PLAN.md`](DEVOPS_PLAN.md) step 1.
+
 **2026-12-06: DevOps program closed after step 5; Kubernetes skipped**
 Owner decision: a single app + sidecar doesn't need k8s. The repo now has PR checks, GHCR images per SHA, and `scripts/deploy.sh <sha>` (deploy + rollback). Quickest way to run the archived app: `scripts/deploy.sh $(git rev-parse origin/main)` with a `.env`. See `docs/DEVOPS_PLAN.md`.
 
@@ -158,9 +161,6 @@ PRs build both images on native amd64 + arm64 runners (no push). Pushes to `main
 
 **2026-12-05: Native platform audit from the Docker sidecar; Grailed, StockX, Vinted, ThredUp fixed, eBay blocked**
 Grailed (CSS-Module format change), StockX (tile redesign) and Vinted (metadata moved, so titles were empty) had drifted; ThredUp lacked patchright's own Chromium in the image. All four now return 24/24 complete results; Depop, Mercari, Vestiaire and Poshmark were already fine. eBay now serves a JS challenge that headless Chromium can't clear, so its results depend on the Firecrawl fallback. Details: `docs/core/PITFALLS.md` and `docs/core/PLATFORM_STATUS.md`.
-
-**2026-12-05: Step 3: Docker images for the sidecar and web app (branch `devops/docker`)**
-Added `crawl4ai-service/Dockerfile` (Python 3.11 slim + Playwright Chromium), a multi-stage root `Dockerfile` (Next.js `output: "standalone"`, 448 MB), `.dockerignore`s, `docker-compose.yml`, and a pinned `requirements.lock`. Unified the sidecar URL env var on `CRAWL4AI_URL`. `next build` needs the Supabase service key as a build secret; the Supabase project is currently **paused (INACTIVE)**, so DB-backed pages render without data. Details: [`docs/DEVOPS_PLAN.md`](DEVOPS_PLAN.md).
 
 
 ## Environment setup
