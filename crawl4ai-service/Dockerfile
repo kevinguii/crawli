@@ -34,6 +34,14 @@ RUN apt-get update \
     && playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/*
 
+# ThredUp renders through crawl4ai's UndetectedAdapter, which drives Chromium
+# via `patchright` (a patched Playwright fork, pulled in by crawl4ai). patchright
+# pins its OWN Chromium build, different from playwright's (1.64.4 → build 1248
+# vs 1.65.3 → 1255), so playwright's download above doesn't satisfy it. Without
+# this line ThredUp fails with "Executable doesn't exist at .../chromium-1248"
+# and returns 0. System libs are already installed by --with-deps above.
+RUN patchright install chromium
+
 # Run as an unprivileged user: if the app is compromised, the attacker isn't root.
 # -m creates /home/app, where crawl4ai keeps its ~/.crawl4ai folder.
 RUN useradd --create-home --uid 1000 app

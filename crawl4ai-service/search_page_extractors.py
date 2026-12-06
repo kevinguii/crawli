@@ -318,41 +318,86 @@ def _grailed_parse_price(text) -> Optional[float]:
         return None
 
 
+_GRAILED_CARD_MAX_DEPTH = 4
+
+
+def _grailed_class_role(el, role: str) -> bool:
+    """True if any class token on `el` names the CSS-Module role `role`.
+
+    Grailed's CSS-Module class format has changed under us, so match the
+    role suffix, never the component name or the hash:
+        legacy (2026-05):  `UserItem_title__c3`  → `<Component>_<role>__<hash>`
+        current (2026-12): `Ok0BZq_title`        → `<hash>_<role>`
+    `_smallTitle` / `_titleFoo` deliberately do NOT match `title`.
+    """
+    classes = el.get("class") or []
+    pat = re.compile(rf"(?:^|_){re.escape(role)}(?:$|__)")
+    return any(pat.search(c) for c in classes)
+
+
+def _grailed_find_role(root, role: str):
+    for el in root.find_all(True):
+        if _grailed_class_role(el, role):
+            return el
+    return None
+
+
+def _grailed_card_for(anchor):
+    """Smallest ancestor of a listing anchor that is one whole card.
+
+    The price sits outside the anchor (a sibling inside the card root), so
+    climb until we reach an element holding the `data-testid='Current'`
+    price, but stop before an ancestor that holds a second listing link
+    (that would be the feed container, not a card).
+    """
+    node = anchor
+    for _ in range(_GRAILED_CARD_MAX_DEPTH):
+        parent = node.parent
+        if parent is None or len(parent.select("a[href*='/listings/']")) > 1:
+            break
+        node = parent
+        if node.select_one("[data-testid='Current']"):
+            return node
+    return anchor.parent or anchor
+
+
 def extract_grailed_grid(html: str, *, limit: int = 24) -> list[dict]:
     """Extract listings from a Grailed `/shop?query=...` results page.
 
-    Source: DOM cards under `div[class*='UserItem_root']`. Grailed uses CSS
-    Modules: class names get hash suffixes that change every deploy, so we
-    match on the `UserItem_*` prefix.
+    Anchored on things Grailed has kept stable across redesigns, NOT on CSS
+    Module class names (which broke this extractor in 2026-12 when Grailed
+    switched from `UserItem_root__<hash>` to `<hash>_root`, dropping the
+    component name entirely):
+        a[href*='/listings/']            → URL (strip tracking params); one per card
+        [data-testid='Current']          → price (e.g. "$250"); defines the card boundary
+        class token role `_title`        → title  (fallback: cover image alt)
+        class token role `_size`         → size   (e.g. "l")
+        img inside the card              → imageUrl (src is real, no lazy placeholder)
 
-    Verified card structure (2026-05-22):
-        div[class*='UserItem_root']
-          a[href*='/listings/']                          → URL (strip tracking params)
-          img[class*='CoverPhoto']                       → imageUrl (src is real, no lazy placeholder)
-          p[class*='UserItem_designer']                  → brand (e.g. "Nike"), informational only
-          p[class*='UserItem_size']                      → size (e.g. "xl")
-          span[class*='UserItem_title']                  → title
-          span[class*='Money_root'][data-testid='Current'] → price (e.g. "$20")
+    Current card structure (verified 2026-12-05):
+        div.<h>_root
+          a.<h>_link[href^='/listings/<id>-<slug>?g_aidx=..&g_aqid=..']
+            div.<h>_listingCoverPhoto > img[alt][src]
+            div.<h>_details
+              p.<h>_designer, p.<h>_size, span.<h>_title
+          div.<h>_priceAndHeart > span[data-testid='Current']
 
-    The `/shop?query=` page is filtered to active listings by default: no
-    "Sold" badges observed across 40 probed cards. We set isSold=False
-    universally; if Grailed later surfaces sold items here, the badge div
-    `div[class*='UserItem_badge']` would carry the indicator.
+    The `/shop?query=` page is filtered to active listings by default, so
+    isSold=False universally; the card's `<h>_badge` div would carry a sold
+    indicator if Grailed ever surfaces sold items here.
     """
     if not html:
         return []
     soup = BeautifulSoup(html, "lxml")
 
-    cards = soup.select("div[class*='UserItem_root']")
-    if not cards:
-        log.warning("[grailed-grid] no UserItem_root cards found, page may not have rendered")
+    anchors = soup.select("a[href*='/listings/']")
+    if not anchors:
+        log.warning("[grailed-grid] no /listings/ anchors found, page may not have rendered")
         return []
 
     results: list[dict] = []
-    for card in cards:
-        a = card.select_one("a[href*='/listings/']")
-        if not a:
-            continue
+    seen: set[str] = set()
+    for a in anchors:
         href = a.get("href")
         if not isinstance(href, str):
             continue
@@ -360,24 +405,36 @@ def extract_grailed_grid(html: str, *, limit: int = 24) -> list[dict]:
         # issue ThredUp had. The canonical path is /listings/<id>-<slug>.
         clean_href = urlunparse(urlparse(href)._replace(query="", fragment=""))
         url = urljoin(GRAILED_BASE, clean_href)
+        if url in seen:
+            continue
 
-        title_el = card.select_one("span[class*='UserItem_title']")
+        card = _grailed_card_for(a)
+        price_el = card.select_one("[data-testid='Current']")
+        if price_el is None:
+            # Nav links, "similar listings" text links etc. Every real grid
+            # card carries a Current price.
+            continue
+        price = _grailed_parse_price(price_el.get_text(strip=True))
+
+        img_el = card.select_one("img")
+
+        title_el = _grailed_find_role(card, "title")
         title = title_el.get_text(strip=True) if title_el else None
+        if not title and img_el is not None:
+            alt = img_el.get("alt")
+            title = alt.strip() or None if isinstance(alt, str) else None
         if isinstance(title, str):
             title = html_module.unescape(title)
 
-        price_el = (
-            card.select_one("[data-testid='Current']")
-            or card.select_one("span[class*='Money_root']")
-        )
-        price = _grailed_parse_price(price_el.get_text(strip=True) if price_el else "")
-
-        size_el = card.select_one("p[class*='UserItem_size']")
+        size_el = _grailed_find_role(card, "size")
         size = size_el.get_text(strip=True) if size_el else None
 
-        img_el = card.select_one("img[class*='CoverPhoto']") or card.select_one("img")
-        image = img_el.get("src") if img_el else None
+        image = img_el.get("src") if img_el is not None else None
+        if isinstance(image, str):
+            # Current markup emits `...<id>?` with an empty query string.
+            image = image.rstrip("?") or None
 
+        seen.add(url)
         results.append({
             "url": url,
             "title": title,
@@ -392,7 +449,9 @@ def extract_grailed_grid(html: str, *, limit: int = 24) -> list[dict]:
         if len(results) >= limit:
             break
 
-    log.info("[grailed-grid] extracted %d listings (out of %d cards)", len(results), len(cards))
+    if not results:
+        log.warning("[grailed-grid] %d /listings/ anchors but 0 priced cards, markup may have changed", len(anchors))
+    log.info("[grailed-grid] extracted %d listings (out of %d anchors)", len(results), len(anchors))
     return results
 
 
@@ -814,6 +873,32 @@ def vinted_search_url(query: str) -> str:
     return f"{VINTED_BASE}/catalog?search_text={quote(query.strip())}"
 
 
+def _vinted_meta_string(container, overlay) -> str:
+    """The card's "Title, brand: X, condition: Y, size: Z, $price" string.
+
+    Vinted has moved it before (2026-12: off the overlay <a>'s own `title`
+    onto a child <div title=...>), so try every place it is rendered:
+    overlay @title → any descendant @title → the hidden span the overlay's
+    aria-labelledby points at → the cover img @alt.
+    """
+    candidates = [overlay.get("title")]
+    titled = overlay.find(attrs={"title": True})
+    if titled is not None:
+        candidates.append(titled.get("title"))
+    label_id = overlay.get("aria-labelledby")
+    if isinstance(label_id, str) and label_id:
+        label = container.find(id=label_id)
+        if label is not None:
+            candidates.append(label.get_text(strip=True))
+    img = container.find("img")
+    if img is not None:
+        candidates.append(img.get("alt"))
+    for c in candidates:
+        if isinstance(c, str) and c.strip():
+            return c.strip()
+    return ""
+
+
 def extract_vinted_grid(html: str, *, limit: int = 24) -> list[dict]:
     """Extract listings from a Vinted /catalog?search_text= page.
 
@@ -826,7 +911,8 @@ def extract_vinted_grid(html: str, *, limit: int = 24) -> list[dict]:
     Card anatomy (verified 2026-06-29, 96 cards on typical query):
         div[class*='new-item-box__container']
           a[class*='new-item-box__overlay'][href="/items/<id>-<slug>?referrer=catalog"]
-            @title → structured metadata string
+            div[title] → structured metadata string (moved here from the
+                         <a>'s own @title in 2026-12; see _vinted_meta_string)
           [data-testid$="--price-text"]     → "$35.00" price element
 
     Class-name matching is substring-based, not an exact token/dot selector
@@ -860,7 +946,7 @@ def extract_vinted_grid(html: str, *, limit: int = 24) -> list[dict]:
             continue
         url = urljoin(VINTED_BASE, href.split("?")[0])
 
-        title_attr = overlay.get("title", "")
+        title_attr = _vinted_meta_string(container, overlay)
         listing_title: Optional[str] = None
         condition: Optional[str] = None
         size: Optional[str] = None
@@ -1022,12 +1108,20 @@ def extract_stockx_grid(html: str, *, limit: int = 24) -> list[dict]:
     price is the Lowest Ask (not a completed sale), so isSold=False for all.
     Size is not exposed on the search grid (variant-level detail only).
 
-    Card anatomy (verified 2026-06-29, 40 tiles on typical query):
+    Card anatomy (verified 2026-12-05, 40 tiles on typical query). StockX
+    moved to a "unifiedProductTile" design that dropped every inner
+    data-testid; only the outer ProductTile testid survived:
         [data-testid="ProductTile"]
-          a[data-testid="productTile-ProductSwitcherLink"][href="/<slug>"]
-            img                                          → imageUrl
-            [data-testid="product-tile-title"]           → title
-            [data-testid="product-tile-lowest-ask-amount"] → "$319"
+          a.unifiedProductTile__hitArea[href="/<slug>"][aria-label=title]
+          img.unifiedProductTile__image                  → imageUrl
+          p.unifiedProductTile__titleText                → title
+          span.unifiedProductTile__priceAmount           → "$65" (lowest ask)
+          span.unifiedProductTile__priceSecondary        → "$72 incl." (with fees; ignored)
+    Sponsored tiles use data-testid="VariantTile" and are deliberately skipped.
+
+    The pre-2026-12 testids (`productTile-ProductSwitcherLink`,
+    `product-tile-title`, `product-tile-lowest-ask-amount`) are kept as
+    fallbacks, and title falls back to the link's aria-label / img alt.
     """
     if not html:
         return []
@@ -1040,7 +1134,11 @@ def extract_stockx_grid(html: str, *, limit: int = 24) -> list[dict]:
 
     results: list[dict] = []
     for tile in tiles:
-        link = tile.select_one('a[data-testid="productTile-ProductSwitcherLink"]')
+        link = (
+            tile.select_one('a[class*="unifiedProductTile__hitArea"][href]')
+            or tile.select_one('a[data-testid="productTile-ProductSwitcherLink"]')
+            or tile.select_one('a[href^="/"]')
+        )
         if not link:
             continue
         href = link.get("href", "")
@@ -1048,12 +1146,20 @@ def extract_stockx_grid(html: str, *, limit: int = 24) -> list[dict]:
             continue
         url = urljoin(STOCKX_BASE, href)
 
-        title_el = tile.select_one('[data-testid="product-tile-title"]')
+        img_el = tile.find("img")
+
+        title_el = tile.select_one('[class*="unifiedProductTile__titleText"]') or tile.select_one(
+            '[data-testid="product-tile-title"]'
+        )
         title = title_el.get_text(strip=True) if title_el else None
+        if not title:
+            title = (link.get("aria-label") or (img_el.get("alt") if img_el else None) or "").strip() or None
         if isinstance(title, str):
             title = html_module.unescape(title)
 
-        price_el = tile.select_one('[data-testid="product-tile-lowest-ask-amount"]')
+        price_el = tile.select_one('[class*="unifiedProductTile__priceAmount"]') or tile.select_one(
+            '[data-testid="product-tile-lowest-ask-amount"]'
+        )
         price: Optional[float] = None
         if price_el:
             m = _STOCKX_PRICE_RE.search(price_el.get_text(strip=True))
@@ -1063,7 +1169,6 @@ def extract_stockx_grid(html: str, *, limit: int = 24) -> list[dict]:
                 except ValueError:
                     pass
 
-        img_el = link.find("img")
         image = img_el.get("src") if img_el else None
         if image and _STOCKX_PLACEHOLDER_IMAGE in image:
             image = None
