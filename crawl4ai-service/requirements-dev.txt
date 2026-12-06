@@ -1,0 +1,10 @@
+# Dev/CI-only tools for linting and unit tests. Kept separate from
+# requirements.txt so CI's lint + unit-test job doesn't install crawl4ai and
+# Chromium (hundreds of MB) just to test pure parsing functions.
+#
+# The unit tests only need what search_page_extractors.py imports
+# (BeautifulSoup + the lxml parser). Pinned exactly so CI is reproducible.
+beautifulsoup4==4.15.0
+lxml==6.2.1
+pytest==9.2.0
+ruff==0.17.6

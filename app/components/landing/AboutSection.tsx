@@ -18,7 +18,7 @@ export default function AboutSection() {
           className="mx-auto mt-5 text-base sm:text-lg"
           style={{ color: 'var(--text-muted)' }}
         >
-          Whether you're flipping for margin or just hunting for your next
+          Whether you&apos;re flipping for margin or just hunting for your next
           favorite piece, the best price is buried across nine different
           tabs. Crawli pulls every resale marketplace into one search so you
           see the true cross-platform comp, then shows your net margin after

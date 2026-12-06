@@ -1,0 +1,75 @@
+# CI: lint + unit tests on every PR, and on every push to main.
+# Step 2 of docs/DEVOPS_PLAN.md. Image builds / integration tests come later
+# in a separate main-only workflow (step 4).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch: # adds a "Run workflow" button in the Actions tab
+
+# If you push again to the same PR while a run is in progress, cancel the old
+# run: only the newest commit's result matters.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Least privilege: these jobs only need to read the code.
+permissions:
+  contents: read
+
+jobs:
+  # ── Python sidecar ─────────────────────────────────────────────────────────
+  sidecar:
+    name: Sidecar (ruff + pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crawl4ai-service
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11" # matches prod
+          cache: pip # reuse downloaded wheels between runs
+          cache-dependency-path: crawl4ai-service/requirements-dev.txt
+
+      - name: Install lint/test tools
+        run: pip install -r requirements-dev.txt
+
+      - name: Ruff (lint)
+        # --output-format=github turns each finding into an inline annotation
+        # on the PR's "Files changed" tab.
+        run: ruff check --output-format=github .
+
+      - name: Pytest (unit tests)
+        run: pytest
+
+  # ── Next.js app ────────────────────────────────────────────────────────────
+  web:
+    name: Web (eslint + tsc)
+    runs-on: ubuntu-latest
+    env:
+      # puppeteer is only used by a marketing script but sits in dependencies;
+      # its postinstall would download a ~150MB Chrome we never use here.
+      PUPPETEER_SKIP_DOWNLOAD: "true"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm # caches ~/.npm keyed on package-lock.json
+
+      - name: Install dependencies
+        # `npm ci` installs exactly what package-lock.json says (never edits
+        # it), the right command for CI. `npm install` may update the lock.
+        run: npm ci --no-audit --no-fund
+
+      - name: ESLint
+        run: npx eslint .
+
+      - name: TypeScript (type-check)
+        run: npx tsc --noEmit

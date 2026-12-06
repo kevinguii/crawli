@@ -79,7 +79,7 @@ export default function ContactPage() {
               Contact us
             </h1>
             <p className="mt-2 text-sm" style={{ color: 'var(--text-muted)' }}>
-              Have feedback, a question, or found a bug? We'd love to hear from you.
+              Have feedback, a question, or found a bug? We&apos;d love to hear from you.
             </p>
           </div>
 
@@ -93,7 +93,7 @@ export default function ContactPage() {
                 Message sent
               </h2>
               <p className="mt-1 text-sm" style={{ color: 'var(--text-muted)' }}>
-                Thanks, we'll get back to you at {email}.
+                Thanks, we&apos;ll get back to you at {email}.
               </p>
               <button
                 type="button"

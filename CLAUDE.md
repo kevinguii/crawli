@@ -32,6 +32,7 @@ The project uses four focused docs. Read what's relevant to your task — don't 
 | `docs/CRAWLI_TEARDOWN.html` | **Full system + outcomes walkthrough (open in a browser).** Best single entry point | Orienting cold, or explaining the project to anyone |
 | `docs/RESTORE.md` | Rebuild steps after archival | Before trying to run anything |
 | `docs/ARCHIVED_SPECS.md` | Condensed design specs + rejected alternatives | Asking "why was it built this way / why not X" |
+| `docs/DEVOPS_PLAN.md` | **Live DevOps learning program** (Docker → CI/CD → Kubernetes): status board, agreed pipeline, findings | Any Docker, CI, GitHub Actions, tests, ruff or k8s work — read its status board first, update it at the end |
 
 **Supporting docs:**
 - `docs/CHANGELOG.md` — session history older than the newest 5 entries in docs/HANDOFF.md. **Do not read by default**; open it only to trace why a specific past change was made.

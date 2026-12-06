@@ -9,7 +9,6 @@ export function useAuth() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
-  const router = useRouter();
   const supabase = createClient();
 
   useEffect(() => {
