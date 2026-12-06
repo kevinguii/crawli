@@ -28,7 +28,7 @@ One branch + PR per step, cut from `main` (steps 1–2: `devops/ci-docker`, PRs 
 ## The target pipeline (agreed)
 
 ```
-PR opened ─► ruff + eslint + tsc + pytest (unit)                    must pass to merge
+PR opened ─► ruff + eslint + tsc + pytest (unit + endpoint)         must pass to merge
    ↓ merge
 main ─────► docker build ─► integration tests against those images (compose up inside the CI runner)
         ─► push to GHCR, tagged with the commit SHA (+ latest)
@@ -62,6 +62,15 @@ What step 1 added:
 - `crawl4ai-service/tests/`: 48 tests on URL builders, price/title parsers, Grailed + eBay grid
   extractors (hand-built HTML matching the documented card anatomy), and a **TS↔Python parity test**
   (`NATIVE_PLATFORMS` in `lib/types.ts` must be a subset of `SEARCH_PAGE_PLATFORMS`).
+- **Added 2026-12-06 (after close):** `tests/test_endpoints.py`, 7 endpoint tests that send real HTTP
+  requests through FastAPI's `TestClient` to `/health`, `/scrape-search` and `/expand-query`.
+  `mocker.patch` stands in for the outside services: the Playwright render (`_arun_with_retry`), the
+  Firecrawl fallback and the LLM call (`litellm`, injected via `sys.modules` because it's imported
+  inside the route). Covers the happy path, the cache, a 403 → Firecrawl fallback, the dead-driver 503,
+  and an LLM outage. `TestClient(app)` is deliberately **not** used as a context manager, so the lifespan
+  that launches Chromium never runs. This added `fastapi`, `pydantic`, `cachetools`, `python-dotenv`
+  (versions from `requirements.lock`), `httpx2` (TestClient transport; Starlette deprecated plain
+  `httpx`) and `pytest-mock` to `requirements-dev.txt`. Suite is now 64 passed + 1 xfail.
 - Lint fixes (no behavior change): malformed `# noqa: X: reason` comments, one import reorder, one
   unused import. `beautifulsoup4` + `lxml` added to `requirements.txt` (imported directly, were only
   transitive via crawl4ai).
