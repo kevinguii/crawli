@@ -8,6 +8,9 @@ specific change. Current state, open issues, and the newest five sessions are in
 
 ---
 
+**2026-12-05: DevOps learning program started (branch `devops/ci-docker`)**
+Added ruff + pytest to the sidecar (48 unit tests incl. a TS↔Python platform-parity check) and a GitHub Actions CI workflow (ruff, pytest, eslint, tsc), as the first steps of a Docker → CI/CD → Kubernetes exercise. ESLint baselined from 23 errors to 0 (3 React Compiler rules downgraded to warn). Plan, status board and findings live in [`docs/DEVOPS_PLAN.md`](DEVOPS_PLAN.md).
+
 **2026-11-22: Git history scrubbed and repo published as a portfolio piece**
 Rewrote all history with `git filter-repo` before going public: removed the `archive/db/` shutdown DB dump (user emails), redacted every leaked credential (Supabase `service_role` and n8n JWTs, Google OAuth client secret + refresh token; the Google client was also deleted), replaced the owner's personal email and handles with placeholders, and dropped screenshots containing personal or third-party data. Recreated the GitHub repo as `kevinguii/crawli` so no pre-rewrite commit stays reachable; moved HANDOFF/RESTORE/SCALING into `docs/` and rewrote the README as a reviewer-facing overview above the full teardown.
 
