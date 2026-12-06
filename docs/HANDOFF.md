@@ -147,6 +147,9 @@ Fixed 2026-07-25 for the luxury set: `filterAuthentic()` in `app/api/compare/ref
 
 ## Recent changes
 
+**2026-12-06: DevOps program closed after step 5; Kubernetes skipped**
+Owner decision: a single app + sidecar doesn't need k8s. The repo now has PR checks, GHCR images per SHA, and `scripts/deploy.sh <sha>` (deploy + rollback). Quickest way to run the archived app: `scripts/deploy.sh $(git rev-parse origin/main)` with a `.env`. See `docs/DEVOPS_PLAN.md`.
+
 **2026-12-06: Step 5: deploy from GHCR to the Mac (branch `devops/deploy-local`)**
 `docker-compose.deploy.yml` runs the CI-pushed images (`image:` a SHA tag, no `build:`); `scripts/deploy.sh <sha>` pulls, `up -d --wait`, smoke-tests, records the good SHA in `.deploy/current_sha` and rolls back to it on failure. Verified: real deploy healthy, bad tag rolled back. Details in `docs/DEVOPS_PLAN.md`.
 
@@ -158,9 +161,6 @@ Grailed (CSS-Module format change), StockX (tile redesign) and Vinted (metadata 
 
 **2026-12-05: Step 3: Docker images for the sidecar and web app (branch `devops/docker`)**
 Added `crawl4ai-service/Dockerfile` (Python 3.11 slim + Playwright Chromium), a multi-stage root `Dockerfile` (Next.js `output: "standalone"`, 448 MB), `.dockerignore`s, `docker-compose.yml`, and a pinned `requirements.lock`. Unified the sidecar URL env var on `CRAWL4AI_URL`. `next build` needs the Supabase service key as a build secret; the Supabase project is currently **paused (INACTIVE)**, so DB-backed pages render without data. Details: [`docs/DEVOPS_PLAN.md`](DEVOPS_PLAN.md).
-
-**2026-12-05: DevOps learning program started (branch `devops/ci-docker`)**
-Added ruff + pytest to the sidecar (48 unit tests incl. a TS↔Python platform-parity check) and a GitHub Actions CI workflow (ruff, pytest, eslint, tsc), as the first steps of a Docker → CI/CD → Kubernetes exercise. ESLint baselined from 23 errors to 0 (3 React Compiler rules downgraded to warn). Plan, status board and findings live in [`docs/DEVOPS_PLAN.md`](DEVOPS_PLAN.md).
 
 
 ## Environment setup

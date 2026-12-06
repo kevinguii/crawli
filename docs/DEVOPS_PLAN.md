@@ -14,14 +14,16 @@ One branch + PR per step, cut from `main` (steps 1–2: `devops/ci-docker`, PRs 
 
 ## Status board
 
+**Program closed 2026-12-06 after step 5.** Pipeline is complete for a single server: PR checks → images built, smoke-tested and pushed to GHCR per SHA → `scripts/deploy.sh <sha>` with rollback.
+
 | # | Step | Status |
 |---|---|---|
 | 1 | ruff + pytest for the sidecar (`crawl4ai-service/`) | ✅ done 2026-12-05 |
 | 2 | GitHub Actions: PR workflow (ruff, pytest, eslint, tsc) — `.github/workflows/ci.yml` | ✅ merged (PRs #1–2). Ruleset `protect-main` on `main`: PR required (0 approvals), both CI checks required, no force-push/delete |
 | 3 | Dockerfiles (sidecar + Next.js multi-stage standalone) + `.dockerignore` + `docker-compose.yml` | ✅ merged (PR #3; ThredUp/patchright fix in PR #4) |
 | 4 | GitHub Actions: main workflow (build images → integration tests on them → push to GHCR, tag = git SHA) | ✅ merged (PR #5). First `main` run green in 10 min; both GHCR packages public. Still **exercise mode** (dummy Supabase values, see "Before real prod") |
-| 5 | "Deploy": pull from GHCR and run locally (stand-in for the dead server) | 🟨 `docker-compose.deploy.yml` + `scripts/deploy.sh` on `devops/deploy-local`. Deploy + rollback verified locally. Owner: PR, merge |
-| 6 | Kubernetes locally (kind/k3d): Deployments, Services, Secrets, Ingress, CronJobs, probes; later Argo CD | ⬜ |
+| 5 | "Deploy": pull from GHCR and run locally (stand-in for the dead server) | ✅ merged (PR #6). Deploy + rollback verified locally |
+| 6 | Kubernetes locally (kind/k3d): Deployments, Services, Secrets, Ingress, CronJobs, probes; later Argo CD | ⏭ skipped 2026-12-06 (owner decision): one app + one sidecar on one box is a Compose-sized system. Pick up here only to learn k8s; the step-6 rows under Findings are the starting list |
 
 ## The target pipeline (agreed)
 
@@ -228,6 +230,7 @@ zero-downtime needs two copies behind a proxy, which Kubernetes Deployments do f
 
 ## Session log
 
+- **2026-12-06 (b)**: Step 5 merged (PR #6). Step 6 skipped, program closed. Cleanup: merged branches deleted, local Docker images/build cache pruned, `node_modules` + `.venv-test` removed again (archive state). Images remain in GHCR (public, exercise-mode builds).
 - **2026-12-06**: Step 4 marked merged (PR #5, first `main` run green). Cut `devops/deploy-local`; wrote `docker-compose.deploy.yml` + `scripts/deploy.sh` (shellcheck clean). Deployed `9cb0750` from GHCR, then a nonexistent tag → automatic rollback (see "How step 5 works").
 - **2026-12-05 (c)**: Step 3 marked merged. Cut `devops/ci-images`; wrote `images.yml` + `scripts/docker-smoke-test.sh` (see "How step 4 works"). Chose native arm64 runners over QEMU / amd64-only. Simulated the main-branch path locally; actionlint (Docker image) clean on both workflows. Sentry token left out. Owner chose exercise mode (no secret/variables): switched the input check to a warning + dummy fallbacks, verified the dummy build + smoke test locally, wrote "Before real prod". OrbStack stopped mid-build once (socket gone); `orb start` fixed it.
 - **2026-12-05 (b)**: Owner installed OrbStack, created ruleset `protect-main`. Cut `devops/docker`; wrote both Dockerfiles, `.dockerignore`s, compose, `requirements.lock`; built and ran the stack (see step 3 above). Found the Supabase project paused.

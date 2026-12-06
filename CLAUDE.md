@@ -10,6 +10,7 @@ This project is **wound down**. The repo is an archive, not a running codebase.
 
 - **Fastest way to understand it:** open `docs/CRAWLI_TEARDOWN.html` in a browser — self-contained walkthrough of architecture, search, filtering, caching, hosting, monitoring, payments and outcomes.
 - **Dependencies are stripped** (`node_modules`, both Python venvs, `.next` — 1.85 GB). Nothing runs until you follow `docs/RESTORE.md`. Do not assume `npm run dev:all` works.
+- **Fastest way to run it now: Docker.** `scripts/deploy.sh <sha>` pulls the CI-built images from GHCR (needs OrbStack/Docker + `.env`). Images are exercise-mode builds without a real Supabase; see `docs/DEVOPS_PLAN.md`.
 - **`npx tsc --noEmit` was verified clean** immediately before stripping, so the source is known-good; you cannot re-verify without reinstalling first.
 - **`docs/superpowers/` no longer exists** — condensed into `docs/ARCHIVED_SPECS.md`, which keeps the design decisions and rejected alternatives. The Feature Implementation Workflow below still describes the correct process if work ever resumes.
 - **Live services may be gone.** Search needs an active Supabase project; Stripe/Resend/Firecrawl/OpenAI keys die with their accounts. Verify before trusting any "it works" claim in these docs.
