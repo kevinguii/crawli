@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type { Watchlist, Listing } from '@/lib/types';
-import { PLATFORM_NAMES } from '@/lib/types';
 import PlatformBadge from '@/app/components/PlatformBadge';
 import { useWatchlist } from '@/app/components/WatchlistProvider';
 import { useSaves } from '@/app/components/SavesProvider';

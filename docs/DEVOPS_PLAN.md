@@ -17,7 +17,7 @@ Work happens on branch **`devops/ci-docker`**, not `main`.
 | # | Step | Status |
 |---|---|---|
 | 1 | ruff + pytest for the sidecar (`crawl4ai-service/`) | ✅ done 2026-12-05 |
-| 2 | GitHub Actions: PR workflow (ruff, pytest, eslint, tsc) — `.github/workflows/ci.yml` | 🟡 written + passes locally; needs first real run on GitHub (push branch, open PR) |
+| 2 | GitHub Actions: PR workflow (ruff, pytest, eslint, tsc) — `.github/workflows/ci.yml` | ✅ green on PR #1 (2026-12-05). Pending: merge PR #1; optional branch ruleset requiring both checks |
 | 3 | Dockerfiles (sidecar + Next.js multi-stage standalone) + `.dockerignore` + `docker-compose.yml` | ⬜ |
 | 4 | GitHub Actions: main workflow (build images → integration tests on them → push to GHCR, tag = git SHA) | ⬜ |
 | 5 | "Deploy": pull from GHCR and run locally (stand-in for the dead server) | ⬜ |
@@ -88,7 +88,7 @@ What step 2 added:
 | Sidecar holds in-memory state (TTL caches, render semaphore, browser pool) → replicas don't share limits | Step 6 | keep 1 replica or move limits/caches out |
 | `/api/health` requires a token → need an open liveness/readiness endpoint | Steps 3, 6 | new route (needs explicit OK: CLAUDE.md protects `/api/`) |
 | Host crontabs (alerts, compare refresh, smoke auto-heal) → k8s `CronJob`s + liveness probe; the heartbeat file in `/run/` won't work across containers | Step 6 | |
-| ESLint debt: 12 `react-hooks/{set-state-in-effect,immutability,preserve-manual-memoization}` hits in `app/` + `lib/hooks/useSoldComps.ts`, set to `warn` in `eslint.config.mjs` | Optional | fix with browser verification, then flip back to `error` |
+| ESLint debt: 16 warnings remain, all needing browser verification: 13 React Compiler rules (set to `warn` in `eslint.config.mjs`), 1 `exhaustive-deps` (`PriceSummary.tsx`), 2 `no-img-element` (`Footer.tsx`). Unused-var warnings were cleared 2026-12-05 (dead `SearchHistoryDropdown.tsx` deleted, `^_` ignore pattern added) | Optional | fix with browser verification, then flip rules back to `error` |
 | `ruff format` would reformat 10 files; deferred to keep the diff readable | Optional | separate commit if wanted |
 | Known bug (xfail test): eBay `"€12,50"` parses as 1250.0 | Not DevOps | `_ebay_parse_price` |
 | Docker is **not installed** on the owner's Mac | Step 3 | install Docker Desktop or OrbStack first |

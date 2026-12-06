@@ -143,7 +143,6 @@ const NATIVE_PLATFORM_ORDER = [
 
 // ── Read-only listing card (no auth hooks, compare page is public) ───────────
 function CompareListingCard({ listing }: { listing: Listing }) {
-  const [imgFailed, setImgFailed] = ['imgFailed', false] as unknown as [string, boolean];
   const displayPrice = listing.price !== null
     ? fmtLocal(listing.price, listing.currency ?? 'USD')
     : null;
