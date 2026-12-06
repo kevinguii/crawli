@@ -147,6 +147,9 @@ Fixed 2026-07-25 for the luxury set: `filterAuthentic()` in `app/api/compare/ref
 
 ## Recent changes
 
+**2026-12-05: Step 3: Docker images for the sidecar and web app (branch `devops/docker`)**
+Added `crawl4ai-service/Dockerfile` (Python 3.11 slim + Playwright Chromium), a multi-stage root `Dockerfile` (Next.js `output: "standalone"`, 448 MB), `.dockerignore`s, `docker-compose.yml`, and a pinned `requirements.lock`. Unified the sidecar URL env var on `CRAWL4AI_URL`. `next build` needs the Supabase service key as a build secret; the Supabase project is currently **paused (INACTIVE)**, so DB-backed pages render without data. Details: [`docs/DEVOPS_PLAN.md`](DEVOPS_PLAN.md).
+
 **2026-12-05: DevOps learning program started (branch `devops/ci-docker`)**
 Added ruff + pytest to the sidecar (48 unit tests incl. a TS↔Python platform-parity check) and a GitHub Actions CI workflow (ruff, pytest, eslint, tsc), as the first steps of a Docker → CI/CD → Kubernetes exercise. ESLint baselined from 23 errors to 0 (3 React Compiler rules downgraded to warn). Plan, status board and findings live in [`docs/DEVOPS_PLAN.md`](DEVOPS_PLAN.md).
 
@@ -162,8 +165,6 @@ Owner supplied Bing Webmaster Tools AI Performance data that had gone unexamined
 
 
 
-**2026-09-08: Root-caused the near-daily sidecar SIGKILLs to the compare-refresh cron, shrank it 94%, added a heartbeat guard**
-The sidecar was getting force-killed almost daily around 06:15-06:30 UTC — not OOM, a `systemctl restart` timeout. Traced it to `/api/compare/refresh`'s 6am daily cron fanning 33 items × 9 platforms (297 renders) through the sidecar's small render semaphore, monopolizing it for 20+ minutes and starving the `*/15 * * * *` smoke-test health check, which then auto-restarted the sidecar mid-batch. Same job, at the higher pre-incident RENDERS=6, is almost certainly what caused the original 2026-08-29 OOM too. Also found `crawli-compare.log` had logged nothing since June 2026 — nginx's 300s `proxy_read_timeout` was cutting the client connection before the job (already outliving 300s even before this) finished, even though it completed successfully server-side every time (confirmed via `compare_snapshots.scraped_at`). Pulled 30 days of GSC data — the whole feature earns ~5 clicks/month total — and cut the cron to a curated **15 of 33 slugs** (biased toward luxury + impressions), **weekly instead of daily** (135 renders/week now, down from 297/day). Used the existing `{"slugs":[...]}` body filter rather than `compare_items.enabled`, since disabling an item 404s its live page (`lib/compare.ts` gates on `enabled=true`) — the 18 left out of rotation stay live, just stop getting fresh prices. Also added a heartbeat file (`/run/crawli-compare-refresh.heartbeat`, touched per-slug in `app/api/compare/refresh/route.ts`) that the smoke-test auto-heal cron now checks before restarting, so a refresh in progress no longer gets killed mid-batch. Built and hardened `scripts/bench-sidecar-concurrency.py` to measure a safe RENDERS ceiling directly rather than guessing — after fixing three separate bugs in it (each requiring manual production recovery), a clean run showed RENDERS 2-6 all safe for a single search-sized burst (4.3-5.1Gi peak, well under the ~7.5Gi OOM level), but that doesn't test the sustained-batch failure mode that actually caused the incident, so `RENDERS=3` was left unchanged. **Not yet done:** raising nginx's `proxy_read_timeout` for this route (or making it properly async) so `crawli-compare.log` starts reflecting reality again — deferred until the smaller weekly job's real duration is known. Full detail: `docs/reference/SERVER_REFERENCE.md` "Compare-pages refresh cron" + "Heartbeat guard".
 
 ## Environment setup
 

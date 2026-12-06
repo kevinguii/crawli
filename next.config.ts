@@ -2,6 +2,10 @@ import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs";
 
 const nextConfig: NextConfig = {
+  // `next build` also writes .next/standalone/: a minimal server.js plus only
+  // the node_modules files the app actually imports (traced). The Docker image
+  // ships that folder instead of the full node_modules. See Dockerfile.
+  output: "standalone",
   // Pin the workspace root explicitly. Without this, Turbopack auto-detects the
   // root by walking up for a lockfile and finds two (this worktree's and the
   // main repo's, since git worktrees keep their own package-lock.json) — it then

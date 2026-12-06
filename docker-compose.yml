@@ -1,0 +1,65 @@
+# Run the whole app locally:   docker compose up --build
+# Then open http://localhost:3000. Stop with Ctrl+C, clean up with `docker compose down`.
+#
+# Compose puts both services on one private network where each is reachable by
+# its service name, so the web app calls the sidecar at http://sidecar:8000.
+# `${VAR}` below is filled from the .env file next to this file.
+
+services:
+  sidecar:
+    build: ./crawl4ai-service
+    image: crawli-sidecar
+    env_file:
+      - path: .env
+        required: false # CI has no .env; the app still starts (stub LLM mode)
+    # Chromium uses /dev/shm (shared memory) for rendering. Docker's default is
+    # 64 MB, which crashes tabs on heavy pages. 1 GB is the usual fix.
+    shm_size: 1gb
+    # Hard memory cap: if Chromium leaks, this container is killed and
+    # restarted instead of starving the whole machine (prod OOM, 2026-08-29).
+    mem_limit: 3g
+    # Adds a tiny init process as PID 1 that reaps zombie Chromium processes
+    # and forwards stop signals.
+    init: true
+    restart: unless-stopped
+    # Not published to your Mac on purpose: only the web container needs it.
+    # Uncomment to curl it directly for debugging.
+    # ports:
+    #   - "127.0.0.1:8000:8000"
+
+  web:
+    build:
+      context: .
+      # NEXT_PUBLIC_* are baked in at build time (see Dockerfile).
+      args:
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3000}
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-}
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-}
+        NEXT_PUBLIC_GA_ID: ${NEXT_PUBLIC_GA_ID:-}
+        NEXT_PUBLIC_GSC_VERIFICATION: ${NEXT_PUBLIC_GSC_VERIFICATION:-}
+        NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
+      # Build-only secrets (defined at the bottom). Mounted for the one
+      # `npm run build` step, never stored in the image.
+      secrets:
+        - supabase_service_role_key
+    image: crawli-web
+    env_file:
+      - path: .env
+        required: false
+    # `environment` wins over env_file. These must differ from what .env says
+    # for running on the Mac directly (localhost:8000, PORT=8000).
+    environment:
+      CRAWL4AI_URL: http://sidecar:8000
+      PORT: "3000"
+    ports:
+      - "3000:3000" # your Mac's port 3000 → the container's port 3000
+    depends_on:
+      sidecar:
+        condition: service_healthy # wait for the sidecar's HEALTHCHECK to pass
+    restart: unless-stopped
+
+# Values for build secrets, read from .env (or your shell environment).
+secrets:
+  supabase_service_role_key:
+    environment: SUPABASE_SERVICE_ROLE_KEY
