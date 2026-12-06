@@ -1,0 +1,193 @@
+# Docker images: build on every PR; on main also smoke-test and push to GHCR.
+# Step 4 of docs/DEVOPS_PLAN.md. Lint/unit tests live in ci.yml.
+#
+#   PR:            build both images on amd64 + arm64 (no push). Catches a broken Dockerfile before merge.
+#   push to main:  build → docker compose up → scripts/docker-smoke-test.sh → push
+#                  ghcr.io/kevinguii/crawli-{web,sidecar}:<sha>-<arch>, then a final job joins
+#                  the two arches into multi-arch tags :<sha> and :latest.
+#
+# Inputs (repo Settings → Secrets and variables → Actions):
+#   secret   SUPABASE_SERVICE_ROLE_KEY                     `next build` pre-renders /blog + /compare
+#   variable NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, other NEXT_PUBLIC_* (optional)
+# EXERCISE MODE: none are set. Every missing one falls back to a dummy value so
+# the pipeline runs; the image builds and starts but has no database. Before
+# using these images for real, set them: see docs/DEVOPS_PLAN.md "Before real prod".
+name: Images
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# One run per branch/PR. PRs: a new push cancels the old run. main: runs queue
+# instead, so an older run can never finish last and overwrite :latest.
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # GHCR image names must be lowercase; the owner already is.
+  REGISTRY: ghcr.io/${{ github.repository_owner }}
+
+jobs:
+  # ── One job per CPU architecture, each on a native runner ──────────────────
+  build:
+    name: Image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false # let the other arch finish so you see both results
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm # native ARM runner, free on public repos
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write # push to GHCR with the built-in GITHUB_TOKEN
+    env:
+      # Dummy value: the smoke test calls /api/health?token=…, which must match
+      # what the web container sees. Not a real secret.
+      INTERNAL_API_TOKEN: ci-smoke-test-token
+    steps:
+      - uses: actions/checkout@v7
+
+      # Exercise mode: missing inputs don't fail the run, they show up as a
+      # yellow warning on the run's summary page. For real prod, change
+      # `::warning::` to `::error::` and add `exit 1` so a keyless image can't ship.
+      - name: Check build inputs
+        env:
+          KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          ANON: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$KEY" ] || [ -z "$URL" ] || [ -z "$ANON" ]; then
+            echo "::warning::Supabase secret/variables not set: building with DUMMY values (no database). Not for production."
+          fi
+
+      # Buildx = Docker's BuildKit builder. Needed for the gha cache backend.
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }} # auto-created per run, expires with it
+
+      - name: Build sidecar image
+        uses: docker/build-push-action@v7
+        with:
+          context: crawl4ai-service
+          # Two names for one image: `crawli-sidecar` is what docker-compose.yml
+          # runs; the ghcr.io name is what gets pushed after the smoke test.
+          tags: |
+            crawli-sidecar
+            ${{ env.REGISTRY }}/crawli-sidecar:${{ github.sha }}-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          # load = copy the result into the runner's local Docker so compose can
+          # run it. PRs skip it (build-only, prints a "no output" warning: fine).
+          load: ${{ github.event_name == 'push' }}
+          # Layer cache in GitHub's Actions cache, one slot per image + arch.
+          # Everyone reads; only main writes, so PRs can't evict main's cache
+          # (10 GB repo limit; the sidecar alone is ~1.5 GB compressed per arch).
+          # mode=max also caches intermediate stages, ignore-error: a cache
+          # outage doesn't fail the build.
+          cache-from: type=gha,scope=sidecar-${{ matrix.arch }}
+          cache-to: ${{ github.event_name == 'push' && format('type=gha,mode=max,ignore-error=true,scope=sidecar-{0}', matrix.arch) || '' }}
+
+      - name: Build web image
+        uses: docker/build-push-action@v7
+        env:
+          # `A || B` = A if set, else B. Dummy fallbacks: see "Check build inputs".
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || 'ci_dummy_service_role_key' }}
+        with:
+          context: .
+          tags: |
+            crawli-web
+            ${{ env.REGISTRY }}/crawli-web:${{ github.sha }}-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          # Public values baked into the browser JS at build time (no .env in CI).
+          # Repo *variables*, not secrets: they ship to every browser anyway.
+          # Fallback URL uses `.invalid`, a TLD reserved to never resolve: DB
+          # calls fail fast, like the paused project (pages render without data).
+          build-args: |
+            NEXT_PUBLIC_SITE_URL=${{ vars.NEXT_PUBLIC_SITE_URL || 'https://thecrawli.com' }}
+            NEXT_PUBLIC_SUPABASE_URL=${{ vars.NEXT_PUBLIC_SUPABASE_URL || 'https://ci-placeholder.invalid' }}
+            NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'ci_dummy_anon_key' }}
+            NEXT_PUBLIC_TURNSTILE_SITE_KEY=${{ vars.NEXT_PUBLIC_TURNSTILE_SITE_KEY }}
+            NEXT_PUBLIC_GA_ID=${{ vars.NEXT_PUBLIC_GA_ID }}
+            NEXT_PUBLIC_GSC_VERIFICATION=${{ vars.NEXT_PUBLIC_GSC_VERIFICATION }}
+            NEXT_PUBLIC_SENTRY_DSN=${{ vars.NEXT_PUBLIC_SENTRY_DSN }}
+          # BuildKit secret: id=ENV_VAR from the step env above. Mounted for the
+          # one RUN in the Dockerfile that asks for it, never stored in a layer.
+          secret-envs: |
+            supabase_service_role_key=SUPABASE_SERVICE_ROLE_KEY
+          load: ${{ github.event_name == 'push' }}
+          cache-from: type=gha,scope=web-${{ matrix.arch }}
+          cache-to: ${{ github.event_name == 'push' && format('type=gha,mode=max,ignore-error=true,scope=web-{0}', matrix.arch) || '' }}
+
+      # ── main only: run the images exactly as compose would ──────────────────
+      - name: Start the stack
+        if: github.event_name == 'push'
+        run: |
+          # compose's env_file is .env (optional). Give the web container the token.
+          echo "INTERNAL_API_TOKEN=$INTERNAL_API_TOKEN" > .env
+          # --no-build: use the images built above. --wait: block until both
+          # HEALTHCHECKs pass (or fail after the timeout).
+          docker compose up -d --no-build --wait --wait-timeout 240
+
+      - name: Smoke test
+        if: github.event_name == 'push'
+        run: scripts/docker-smoke-test.sh
+
+      - name: Container logs (on failure)
+        if: failure() && github.event_name == 'push'
+        run: docker compose ps -a && docker compose logs --no-color
+
+      # Only reached if the smoke test passed. Unchanged layers aren't re-uploaded.
+      - name: Push arch-specific tags
+        if: github.event_name == 'push'
+        run: |
+          docker push "$REGISTRY/crawli-sidecar:$GITHUB_SHA-${{ matrix.arch }}"
+          docker push "$REGISTRY/crawli-web:$GITHUB_SHA-${{ matrix.arch }}"
+
+  # ── Join both arches under one tag ─────────────────────────────────────────
+  # A multi-arch tag is a "manifest list": one name pointing at an amd64 and an
+  # arm64 image. `docker pull` picks the one matching the machine. No rebuild:
+  # this only writes a small JSON manifest to the registry.
+  publish:
+    name: Publish multi-arch tags
+    needs: build # runs only if both arch jobs succeeded
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create :<sha> and :latest
+        run: |
+          for name in sidecar web; do
+            img="$REGISTRY/crawli-$name"
+            docker buildx imagetools create \
+              --tag "$img:$GITHUB_SHA" \
+              --tag "$img:latest" \
+              "$img:$GITHUB_SHA-amd64" \
+              "$img:$GITHUB_SHA-arm64"
+            docker buildx imagetools inspect "$img:$GITHUB_SHA"
+          done

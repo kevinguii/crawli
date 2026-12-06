@@ -147,6 +147,9 @@ Fixed 2026-07-25 for the luxury set: `filterAuthentic()` in `app/api/compare/ref
 
 ## Recent changes
 
+**2026-12-05: Step 4: image workflow `.github/workflows/images.yml` (branch `devops/ci-images`)**
+PRs build both images on native amd64 + arm64 runners (no push). Pushes to `main` also run `docker compose up` + `scripts/docker-smoke-test.sh`, push per-arch tags to GHCR, then join them into multi-arch `:<sha>` and `:latest` (`ghcr.io/kevinguii/crawli-{web,sidecar}`). Runs in exercise mode with dummy Supabase values (no secrets set); the checklist for real use is in DEVOPS_PLAN "Before real prod". Details: [`docs/DEVOPS_PLAN.md`](DEVOPS_PLAN.md).
+
 **2026-12-05: Native platform audit from the Docker sidecar; Grailed, StockX, Vinted, ThredUp fixed, eBay blocked**
 Grailed (CSS-Module format change), StockX (tile redesign) and Vinted (metadata moved, so titles were empty) had drifted; ThredUp lacked patchright's own Chromium in the image. All four now return 24/24 complete results; Depop, Mercari, Vestiaire and Poshmark were already fine. eBay now serves a JS challenge that headless Chromium can't clear, so its results depend on the Firecrawl fallback. Details: `docs/core/PITFALLS.md` and `docs/core/PLATFORM_STATUS.md`.
 
@@ -158,9 +161,6 @@ Added ruff + pytest to the sidecar (48 unit tests incl. a TS↔Python platform-p
 
 **2026-11-22: Git history scrubbed and repo published as a portfolio piece**
 Rewrote all history with `git filter-repo` before going public: removed the `archive/db/` shutdown DB dump (user emails), redacted every leaked credential (Supabase `service_role` and n8n JWTs, Google OAuth client secret + refresh token; the Google client was also deleted), replaced the owner's personal email and handles with placeholders, and dropped screenshots containing personal or third-party data. Recreated the GitHub repo as `kevinguii/crawli` so no pre-rewrite commit stays reachable; moved HANDOFF/RESTORE/SCALING into `docs/` and rewrote the README as a reviewer-facing overview above the full teardown.
-
-**2026-09-15: Supabase legacy API keys disabled — closes the last open security item**
-The `service_role` key that was committed in plaintext across 7 files (2026-08-15) had already been rotated to a new `sb_secret_...` key everywhere it was consumed (`.env`, n8n, scripts). The one remaining step — disabling the legacy JWT itself in Supabase's dashboard (API Keys → "Legacy anon, service_role API keys" tab) — is now done. The old key is dead; its plaintext copy still sits in git history but is worthless. Rewriting history remains deliberately skipped (a force-push would break existing clones, and the repo is private) — revisit only if the repo is ever made public.
 
 
 
