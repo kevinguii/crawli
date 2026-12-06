@@ -1,0 +1,23 @@
+# Build context for crawl4ai-service/Dockerfile. Anything listed here is never
+# sent to Docker, so it can't end up in the image.
+
+# Secrets: env vars are passed at runtime (docker-compose.yml env_file).
+.env
+.env.*
+
+# Local virtualenvs and caches: the image builds its own.
+venv/
+.venv*/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Not needed at runtime: tests run in CI, scripts are one-off probes.
+tests/
+scripts/
+requirements-dev.txt
+pyproject.toml
+token_usage.jsonl
+Dockerfile
+.dockerignore

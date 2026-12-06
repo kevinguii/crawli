@@ -1,4 +1,13 @@
-crawl4ai>=0.4.0
+# Runtime deps for the sidecar: the human-edited list (ranges = intent).
+# The Docker image installs requirements.lock, the exact versions resolved from
+# this file. After editing, regenerate it:
+#   uv pip compile --universal --python-version 3.11 requirements.txt -o requirements.lock
+# Held on 0.8.x: main.py's UndetectedAdapter code targets 0.8 (see the comment
+# above _get_realreal_crawler). 0.9 is a minor bump in 0.x = may break APIs.
+crawl4ai>=0.8,<0.9
+# Must equal the version the Dockerfile's `playwright install` step uses. It
+# downloads the Chromium build matching this exact Python package version.
+playwright==1.65.3
 fastapi>=0.115
 uvicorn[standard]>=0.32
 pydantic>=2.8
