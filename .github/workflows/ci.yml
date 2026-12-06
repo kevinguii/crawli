@@ -1,6 +1,6 @@
 # CI: lint + unit tests on every PR, and on every push to main.
-# Step 2 of docs/DEVOPS_PLAN.md. Image builds / integration tests come later
-# in a separate main-only workflow (step 4).
+# Step 2 of docs/DEVOPS_PLAN.md. Image builds, smoke tests and GHCR pushes
+# live in images.yml (step 4).
 name: CI
 
 on:

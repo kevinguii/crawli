@@ -10,7 +10,7 @@ was archived (2026-09-15). The production server (Hetzner, `5.78.187.97`) is **s
 means pushing images to a registry and pulling/running them locally (Mac) or into a local k8s cluster.
 
 Working style: one step at a time, explain the concepts as we go, and keep answers direct.
-One branch + PR per step, cut from `main` (steps 1–2: `devops/ci-docker`, PRs #1–2; step 3: `devops/docker`). Never commit to `main` directly; the owner commits, pushes and merges.
+One branch + PR per step, cut from `main` (steps 1–2: `devops/ci-docker`, PRs #1–2; step 3: `devops/docker`, PR #3; step 4: `devops/ci-images`). Never commit to `main` directly; the owner commits, pushes and merges.
 
 ## Status board
 
@@ -18,8 +18,8 @@ One branch + PR per step, cut from `main` (steps 1–2: `devops/ci-docker`, PRs 
 |---|---|---|
 | 1 | ruff + pytest for the sidecar (`crawl4ai-service/`) | ✅ done 2026-12-05 |
 | 2 | GitHub Actions: PR workflow (ruff, pytest, eslint, tsc) — `.github/workflows/ci.yml` | ✅ merged (PRs #1–2). Ruleset `protect-main` on `main`: PR required (0 approvals), both CI checks required, no force-push/delete |
-| 3 | Dockerfiles (sidecar + Next.js multi-stage standalone) + `.dockerignore` + `docker-compose.yml` | 🟨 built + verified locally 2026-12-05 on `devops/docker`; owner to commit/PR |
-| 4 | GitHub Actions: main workflow (build images → integration tests on them → push to GHCR, tag = git SHA) | ⬜ |
+| 3 | Dockerfiles (sidecar + Next.js multi-stage standalone) + `.dockerignore` + `docker-compose.yml` | ✅ merged (PR #3; ThredUp/patchright fix in PR #4) |
+| 4 | GitHub Actions: main workflow (build images → integration tests on them → push to GHCR, tag = git SHA) | 🟨 `.github/workflows/images.yml` on `devops/ci-images`, **exercise mode** (dummy Supabase values, see "Before real prod"). Verified locally, actionlint clean. Owner: PR, merge, check first `main` run + GHCR packages |
 | 5 | "Deploy": pull from GHCR and run locally (stand-in for the dead server) | ⬜ |
 | 6 | Kubernetes locally (kind/k3d): Deployments, Services, Secrets, Ingress, CronJobs, probes; later Argo CD | ⬜ |
 
@@ -104,15 +104,71 @@ What step 3 added:
   Vinted searches return listings from inside the sidecar container; no service key or placeholder string
   anywhere in the web image filesystem (`docker export | grep`).
 
+## How step 4 works
+
+`.github/workflows/images.yml`, separate from `ci.yml` (different triggers/permissions, much slower).
+
+| Event | What runs |
+|---|---|
+| PR | Both images built on **amd64** (`ubuntu-24.04`) and **arm64** (`ubuntu-24.04-arm`). No load, no push. Reads the layer cache, never writes it |
+| push to `main` | Same builds, `load`ed into the runner's Docker → `docker compose up -d --no-build --wait` → `scripts/docker-smoke-test.sh` → `docker push` `:<sha>-<arch>` → `publish` job joins both arches into multi-arch `:<sha>` and `:latest` with `docker buildx imagetools create` |
+
+Images: `ghcr.io/kevinguii/crawli-web`, `ghcr.io/kevinguii/crawli-sidecar`. Tag = full commit SHA (rollback = run the previous SHA).
+
+**Architecture decision: native runners, one per arch, no QEMU.** The repo is public, so `ubuntu-24.04-arm` is free.
+QEMU would emulate arm64 on an amd64 runner: often 5–10× slower for the 4 GB sidecar. amd64-only would make the Mac
+(arm64) run it under Rosetta in step 5: slower Chromium, and the arm64 image would never be tested. Native runners give
+two real builds and two real smoke tests in parallel. Cost: per-arch tags (`<sha>-amd64`, `<sha>-arm64`) stay in GHCR
+next to the merged ones.
+
+**Exercise mode (current): no secret or variables are set.** Each missing input falls back to a dummy value
+(`ci_dummy_service_role_key`, `https://ci-placeholder.invalid`, `ci_dummy_anon_key`; `NEXT_PUBLIC_SITE_URL` →
+`https://thecrawli.com`) and the run shows a yellow warning instead of failing. `.invalid` is a TLD reserved to never
+resolve, so DB calls fail fast, same as the paused project. Verified locally 2026-12-05: build passes (172/172 pages),
+smoke test passes, `/blog` 200. The images run, but with no database.
+
+### Before real prod
+
+Do all of these before anything real runs these images:
+1. Set the inputs (Settings → Secrets and variables → Actions, or `gh`):
+   ```bash
+   gh secret set SUPABASE_SERVICE_ROLE_KEY            # paste the value from .env when prompted
+   grep -E '^NEXT_PUBLIC_(SITE_URL|SUPABASE_URL|SUPABASE_ANON_KEY|TURNSTILE_SITE_KEY|GA_ID|GSC_VERIFICATION|SENTRY_DSN)=' .env > /tmp/pub.env
+   gh variable set -f /tmp/pub.env && rm /tmp/pub.env  # only public NEXT_PUBLIC_* values become plain variables
+   ```
+   Never `gh variable set -f .env`: that would publish every secret in `.env` as a plain-text variable.
+2. In `images.yml` "Check build inputs": change `::warning::` to `::error::` and add `exit 1`, so a keyless image can
+   never be built and pushed again.
+3. Remove the `|| 'ci_dummy_…'` / `|| 'https://ci-placeholder.invalid'` fallbacks (belt and braces with 2).
+4. Rebuild: images already in GHCR were built with dummy values (`NEXT_PUBLIC_*` is baked into the JS) and must not be
+   used. Restore the Supabase project first, or the build still pre-renders pages without data.
+5. Runtime secrets (Stripe, Resend, OpenAI, Firecrawl, real `INTERNAL_API_TOKEN`…) are separate: they come from the
+   server's `.env` / k8s Secret at `docker run` time, never from CI. Step 5 handles that.
+
+After the first `main` run: GHCR packages are **private** by default. For step 5 either `docker login ghcr.io` with a
+PAT (`read:packages`) or make both packages public (package page → Package settings → Change visibility).
+Optionally add `Image (amd64)` and `Image (arm64)` to the `protect-main` required checks.
+
+Smoke test (`scripts/docker-smoke-test.sh`, also usable locally / in step 5 against a running compose stack):
+1. sidecar `/health` via `docker compose exec` (sidecar isn't published): `crawler_alive` and `pool_alive == pool_size`
+2. web `/robots.txt` (Next.js up, no DB)
+3. web `/api/health?token=…` (web → sidecar over the compose network) = `healthy`. CI token is a dummy
+   (`ci-smoke-test-token`), written to `.env` so compose's `env_file` passes it to the web container.
+
+Verified locally 2026-12-05 (arm64, the same path the arm64 job takes): copy of the tree **without `.env`**, both images
+built with only the CI inputs, `compose up --wait` healthy in 12 s, smoke test passes; wrong token fails it.
+Not verified: the real GitHub run (needs the merge), runner disk space with the 4 GB sidecar (if it runs out, add a
+"free disk space" step), cache size under the 10 GB repo limit.
+
 ## Findings to handle in later steps
 
 | Finding | Matters for | Where |
 |---|---|---|
 | ✅ Sidecar URL env var unified on `CRAWL4AI_URL` (`app/api/health/route.ts` read `SIDECAR_URL`) | Step 3 | done; compose sets `http://sidecar:8000` |
-| ✅ `NEXT_PUBLIC_*` inlined at build time → 7 `ARG`s in the Dockerfile, passed from `.env` by compose `build.args` | Step 3 (CI: step 4) | done |
+| ✅ `NEXT_PUBLIC_*` inlined at build time → 7 `ARG`s in the Dockerfile, passed from `.env` by compose `build.args` | Steps 3–4 | done; CI passes them from repo variables (`vars.*`) |
 | ✅ puppeteer Chrome download: `PUPPETEER_SKIP_DOWNLOAD=true` in the deps stage. Left in `dependencies`; standalone tracing keeps it out of the runtime image anyway | Step 3 | done |
 | ✅ Chromium `/dev/shm` + memory: compose `shm_size: 1gb`, `mem_limit: 3g`, `init: true` | Step 3 (k8s: step 6) | k8s: emptyDir `medium: Memory` + resource limits |
-| Sentry auth token: optional BuildKit secret `sentry_auth_token` in the Dockerfile; compose doesn't pass it | Step 4 | add if source maps are wanted |
+| Sentry auth token: optional BuildKit secret `sentry_auth_token` in the Dockerfile; neither compose nor CI passes it. **Skipped in step 4**: project archived, no one reads Sentry. To enable: repo secret `SENTRY_AUTH_TOKEN` + `sentry_auth_token=SENTRY_AUTH_TOKEN` under `secret-envs` | Optional | |
 | ✅ `.dockerignore` (root + sidecar) excludes `.env*` (incl. `.env.sentry-build-plugin`), `docs/`, `node_modules`, `.git`, venvs | Step 3 | done |
 | ✅ Sidecar deps locked: `requirements.lock` (uv, universal, py3.11) | Step 3 | regenerate after editing `requirements.txt` |
 | Sidecar holds in-memory state (TTL caches, render semaphore, browser pool) → replicas don't share limits | Step 6 | keep 1 replica or move limits/caches out |
@@ -120,7 +176,7 @@ What step 3 added:
 | Host crontabs (alerts, compare refresh, smoke auto-heal) → k8s `CronJob`s + liveness probe; the heartbeat file in `/run/` won't work across containers | Step 6 | |
 | ESLint debt: 16 warnings remain, all needing browser verification: 13 React Compiler rules (set to `warn` in `eslint.config.mjs`), 1 `exhaustive-deps` (`PriceSummary.tsx`), 2 `no-img-element` (`Footer.tsx`). Unused-var warnings were cleared 2026-12-05 (dead `SearchHistoryDropdown.tsx` deleted, `^_` ignore pattern added) | Optional | fix with browser verification, then flip rules back to `error` |
 | `ruff format` would reformat 10 files; deferred to keep the diff readable | Optional | separate commit if wanted |
-| **`next build` needs `SUPABASE_SERVICE_ROLE_KEY`**: `/blog/[slug]` and `/compare/[slug]` pre-render from Supabase. Passed as BuildKit secret `supabase_service_role_key` (compose reads it from `.env`); never in a layer | Step 4 | CI needs it as a GitHub Actions secret |
+| **`next build` needs `SUPABASE_SERVICE_ROLE_KEY`**: `/blog/[slug]` and `/compare/[slug]` pre-render from Supabase. Passed as BuildKit secret `supabase_service_role_key` (compose reads it from `.env`); never in a layer | ✅ Step 4 | repo secret `SUPABASE_SERVICE_ROLE_KEY` → `secret-envs` in `images.yml` |
 | `next build` evaluates every route module: `new Stripe()` and `new FirecrawlClient()` throw without keys at import time. Dockerfile sets `build_placeholder` values on the build command only | Optional | lazy-init the clients in `lib/stripe.ts` / `lib/firecrawl.ts`, then drop the placeholders |
 | **Supabase project is paused (status `INACTIVE`, 2026-12-05)**: hostname doesn't resolve, DB pages take ~7 s and render without data, the 172 pages pre-rendered at build have no prices | Steps 3–5 | restore in the Supabase dashboard (owner decision), or local Supabase |
 | `lib/gitLastModified.ts` shells out to `git`; the image has no git or `.git`, so sitemap `lastmod` = build time (safe fallback) | Optional | |
@@ -130,9 +186,11 @@ What step 3 added:
 | Root does double duty (Next.js app + project parent). Owner wants it eventually: move the app into `web/` (own Dockerfile), root keeps compose/README/.github/docs + one folder per service | Later, own PR | touches CI paths, docs, CLAUDE.md file refs |
 | Known bug (xfail test): eBay `"€12,50"` parses as 1250.0 | Not DevOps | `_ebay_parse_price` |
 | ✅ OrbStack installed 2026-12-05 | Step 3 | done |
+| Fork PRs get no secrets, so `images.yml` fails its input check on them | Only if outside contributors appear | gate the job on `github.event.pull_request.head.repo.full_name == github.repository` |
 
 ## Session log
 
+- **2026-12-05 (c)**: Step 3 marked merged. Cut `devops/ci-images`; wrote `images.yml` + `scripts/docker-smoke-test.sh` (see "How step 4 works"). Chose native arm64 runners over QEMU / amd64-only. Simulated the main-branch path locally; actionlint (Docker image) clean on both workflows. Sentry token left out. Owner chose exercise mode (no secret/variables): switched the input check to a warning + dummy fallbacks, verified the dummy build + smoke test locally, wrote "Before real prod". OrbStack stopped mid-build once (socket gone); `orb start` fixed it.
 - **2026-12-05 (b)**: Owner installed OrbStack, created ruleset `protect-main`. Cut `devops/docker`; wrote both Dockerfiles, `.dockerignore`s, compose, `requirements.lock`; built and ran the stack (see step 3 above). Found the Supabase project paused.
 - **2026-12-05**: Overview + concepts (images vs containers, multi-stage/standalone, layer caching,
   compose, CI vs CD, push vs pull deploys, what k8s is). Created branch `devops/ci-docker`. Completed
