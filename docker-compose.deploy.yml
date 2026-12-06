@@ -1,0 +1,38 @@
+# Deploy compose file (step 5): runs the images CI pushed to GHCR. Nothing is built here.
+# Same services as docker-compose.yml, but `image:` a registry tag instead of `build:`.
+#
+# Use scripts/deploy.sh <sha> rather than calling this directly. By hand:
+#   TAG=<git sha> docker compose -f docker-compose.deploy.yml up -d --wait
+#
+# NEXT_PUBLIC_* values are baked into the web image by CI, so .env can't change them here.
+# .env only supplies runtime secrets (Stripe, Resend, OpenAI, INTERNAL_API_TOKEN, ...).
+
+# Own project name, so a deploy never touches containers from `docker compose up --build`
+# (project "crawli"). Both publish port 3000, so only one stack can run at a time.
+name: crawli-deploy
+
+services:
+  sidecar:
+    image: ghcr.io/kevinguii/crawli-sidecar:${TAG:?set TAG to a git SHA (scripts/deploy.sh does this)}
+    env_file:
+      - path: .env
+        required: true # a deploy needs the real runtime secrets
+    shm_size: 1gb # Chromium needs more than Docker's 64 MB /dev/shm
+    mem_limit: 3g
+    init: true
+    restart: unless-stopped
+
+  web:
+    image: ghcr.io/kevinguii/crawli-web:${TAG:?set TAG to a git SHA (scripts/deploy.sh does this)}
+    env_file:
+      - path: .env
+        required: true
+    environment:
+      CRAWL4AI_URL: http://sidecar:8000
+      PORT: "3000"
+    ports:
+      - "3000:3000"
+    depends_on:
+      sidecar:
+        condition: service_healthy
+    restart: unless-stopped

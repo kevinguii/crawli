@@ -10,7 +10,7 @@ was archived (2026-09-15). The production server (Hetzner, `5.78.187.97`) is **s
 means pushing images to a registry and pulling/running them locally (Mac) or into a local k8s cluster.
 
 Working style: one step at a time, explain the concepts as we go, and keep answers direct.
-One branch + PR per step, cut from `main` (steps 1–2: `devops/ci-docker`, PRs #1–2; step 3: `devops/docker`, PR #3; step 4: `devops/ci-images`). Never commit to `main` directly; the owner commits, pushes and merges.
+One branch + PR per step, cut from `main` (steps 1–2: `devops/ci-docker`, PRs #1–2; step 3: `devops/docker`, PR #3; step 4: `devops/ci-images`, PR #5; step 5: `devops/deploy-local`). Never commit to `main` directly; the owner commits, pushes and merges.
 
 ## Status board
 
@@ -19,8 +19,8 @@ One branch + PR per step, cut from `main` (steps 1–2: `devops/ci-docker`, PRs 
 | 1 | ruff + pytest for the sidecar (`crawl4ai-service/`) | ✅ done 2026-12-05 |
 | 2 | GitHub Actions: PR workflow (ruff, pytest, eslint, tsc) — `.github/workflows/ci.yml` | ✅ merged (PRs #1–2). Ruleset `protect-main` on `main`: PR required (0 approvals), both CI checks required, no force-push/delete |
 | 3 | Dockerfiles (sidecar + Next.js multi-stage standalone) + `.dockerignore` + `docker-compose.yml` | ✅ merged (PR #3; ThredUp/patchright fix in PR #4) |
-| 4 | GitHub Actions: main workflow (build images → integration tests on them → push to GHCR, tag = git SHA) | 🟨 `.github/workflows/images.yml` on `devops/ci-images`, **exercise mode** (dummy Supabase values, see "Before real prod"). Verified locally, actionlint clean. Owner: PR, merge, check first `main` run + GHCR packages |
-| 5 | "Deploy": pull from GHCR and run locally (stand-in for the dead server) | ⬜ |
+| 4 | GitHub Actions: main workflow (build images → integration tests on them → push to GHCR, tag = git SHA) | ✅ merged (PR #5). First `main` run green in 10 min; both GHCR packages public. Still **exercise mode** (dummy Supabase values, see "Before real prod") |
+| 5 | "Deploy": pull from GHCR and run locally (stand-in for the dead server) | 🟨 `docker-compose.deploy.yml` + `scripts/deploy.sh` on `devops/deploy-local`. Deploy + rollback verified locally. Owner: PR, merge |
 | 6 | Kubernetes locally (kind/k3d): Deployments, Services, Secrets, Ingress, CronJobs, probes; later Argo CD | ⬜ |
 
 ## The target pipeline (agreed)
@@ -160,6 +160,43 @@ built with only the CI inputs, `compose up --wait` healthy in 12 s, smoke test p
 Not verified: the real GitHub run (needs the merge), runner disk space with the 4 GB sidecar (if it runs out, add a
 "free disk space" step), cache size under the 10 GB repo limit.
 
+## How step 5 works
+
+Stand-in for "CI SSHes into the server and deploys". The Mac plays the server.
+
+```bash
+scripts/deploy.sh <git sha>        # e.g. $(git rev-parse origin/main), once its Images run has finished
+cat .deploy/current_sha            # last SHA that passed the smoke test
+docker compose -f docker-compose.deploy.yml down   # stop (TAG must be set: TAG=x works for down/ps)
+```
+
+- `docker-compose.deploy.yml`: same services and runtime settings as `docker-compose.yml`, but
+  `image: ghcr.io/kevinguii/crawli-{web,sidecar}:${TAG}` and no `build:`. `.env` is `required: true` (runtime
+  secrets). Own compose project `crawli-deploy`, so it never replaces the dev stack's containers; both publish port
+  3000, so `docker compose down` the dev stack first.
+- `scripts/deploy.sh <sha>`: `docker compose pull` → `up -d --wait --wait-timeout 180` → `scripts/docker-smoke-test.sh`
+  (exports `COMPOSE_FILE` so the smoke test's `docker compose exec` hits the deploy stack; token read from `.env`
+  with `grep`, not `source`). Pass: writes the SHA to `.deploy/current_sha` (gitignored). Fail: redeploys the SHA in
+  that file. Exit codes: 0 deployed, 1 failed (rolled back, or nothing to roll back to), 2 rollback also failed.
+- On a real server, CI would run exactly this: `ssh deploy@host 'cd /srv/crawli && scripts/deploy.sh $GITHUB_SHA'`.
+- No `docker login`: both GHCR packages are public (verified: `docker manifest inspect` works anonymously).
+
+Verified 2026-12-06 on the Mac (arm64):
+1. `scripts/deploy.sh 9cb0750…` (PR #5 merge): pulled both images, healthy, smoke test passed, 87 s cold.
+2. `scripts/deploy.sh deadbeefdoesnotexist`: pull fails (`not found`) → rolled back to `9cb0750…` → smoke passed,
+   exit 1. Running containers kept their original `CREATED` time: a failed pull never stops the old version.
+3. `docker image ls`: `ghcr.io/kevinguii/crawli-{web,sidecar}:9cb0750…` with different IDs from the local
+   `crawli-*:latest` builds; `Architecture` = arm64 and the `org.opencontainers.image.revision` label = the SHA.
+
+**Not exercised:** an image that pulls and starts but fails the smoke test (containers replaced, then swapped back).
+Making one needs a push to GHCR, and CI's own smoke test blocks broken images from being pushed. The code path is
+the same `deploy` function, so the risk is small.
+
+**Limits of this rollback** (worth knowing before step 6): it only rolls back **images**. `.env` is shared, so a bad
+secret breaks the rollback too (exit 2). Database migrations aren't rolled back either: they must stay
+backward-compatible with the previous SHA. And there is downtime during `up` (containers are replaced in place);
+zero-downtime needs two copies behind a proxy, which Kubernetes Deployments do for you.
+
 ## Findings to handle in later steps
 
 | Finding | Matters for | Where |
@@ -186,10 +223,12 @@ Not verified: the real GitHub run (needs the merge), runner disk space with the 
 | Root does double duty (Next.js app + project parent). Owner wants it eventually: move the app into `web/` (own Dockerfile), root keeps compose/README/.github/docs + one folder per service | Later, own PR | touches CI paths, docs, CLAUDE.md file refs |
 | Known bug (xfail test): eBay `"€12,50"` parses as 1250.0 | Not DevOps | `_ebay_parse_price` |
 | ✅ OrbStack installed 2026-12-05 | Step 3 | done |
+| ✅ GHCR packages public (anonymous pull works), so deploys need no registry login | Step 5 | done |
 | Fork PRs get no secrets, so `images.yml` fails its input check on them | Only if outside contributors appear | gate the job on `github.event.pull_request.head.repo.full_name == github.repository` |
 
 ## Session log
 
+- **2026-12-06**: Step 4 marked merged (PR #5, first `main` run green). Cut `devops/deploy-local`; wrote `docker-compose.deploy.yml` + `scripts/deploy.sh` (shellcheck clean). Deployed `9cb0750` from GHCR, then a nonexistent tag → automatic rollback (see "How step 5 works").
 - **2026-12-05 (c)**: Step 3 marked merged. Cut `devops/ci-images`; wrote `images.yml` + `scripts/docker-smoke-test.sh` (see "How step 4 works"). Chose native arm64 runners over QEMU / amd64-only. Simulated the main-branch path locally; actionlint (Docker image) clean on both workflows. Sentry token left out. Owner chose exercise mode (no secret/variables): switched the input check to a warning + dummy fallbacks, verified the dummy build + smoke test locally, wrote "Before real prod". OrbStack stopped mid-build once (socket gone); `orb start` fixed it.
 - **2026-12-05 (b)**: Owner installed OrbStack, created ruleset `protect-main`. Cut `devops/docker`; wrote both Dockerfiles, `.dockerignore`s, compose, `requirements.lock`; built and ran the stack (see step 3 above). Found the Supabase project paused.
 - **2026-12-05**: Overview + concepts (images vs containers, multi-stage/standalone, layer caching,
