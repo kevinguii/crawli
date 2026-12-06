@@ -124,7 +124,9 @@ What step 3 added:
 | `next build` evaluates every route module: `new Stripe()` and `new FirecrawlClient()` throw without keys at import time. Dockerfile sets `build_placeholder` values on the build command only | Optional | lazy-init the clients in `lib/stripe.ts` / `lib/firecrawl.ts`, then drop the placeholders |
 | **Supabase project is paused (status `INACTIVE`, 2026-12-05)**: hostname doesn't resolve, DB pages take ~7 s and render without data, the 172 pages pre-rendered at build have no prices | Steps 3–5 | restore in the Supabase dashboard (owner decision), or local Supabase |
 | `lib/gitLastModified.ts` shells out to `git`; the image has no git or `.git`, so sitemap `lastmod` = build time (safe fallback) | Optional | |
-| Grailed extractor returns 0 cards (`no UserItem_root cards found`); Depop + Vinted still work | Not DevOps | Grailed markup likely changed since archival |
+| ~~Grailed extractor returns 0 cards (`no UserItem_root cards found`)~~ **Fixed 2026-12-05**: Grailed changed its CSS-Module class format; extractor now class-name independent (see PITFALLS) | Not DevOps | done, 24/24 results on 3 live queries in the container |
+| ~~ThredUp returns 0 in the container (`Executable doesn't exist at /ms-playwright/chromium-1248`)~~ **Fixed 2026-12-05**: patchright (ThredUp's undetected browser) pins a different Chromium build than playwright; sidecar Dockerfile now also runs `patchright install chromium` | Step 3 | done, image grew to 4.23 GB |
+| StockX + Vinted markup drift fixed 2026-12-05; eBay now behind a JS challenge headless can't clear, so it depends on the Firecrawl fallback (`FIRECRAWL_API_KEY`) | Not DevOps | eBay: owner decision, see PITFALLS |
 | Root does double duty (Next.js app + project parent). Owner wants it eventually: move the app into `web/` (own Dockerfile), root keeps compose/README/.github/docs + one folder per service | Later, own PR | touches CI paths, docs, CLAUDE.md file refs |
 | Known bug (xfail test): eBay `"€12,50"` parses as 1250.0 | Not DevOps | `_ebay_parse_price` |
 | ✅ OrbStack installed 2026-12-05 | Step 3 | done |

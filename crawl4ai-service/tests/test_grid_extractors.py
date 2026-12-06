@@ -5,14 +5,41 @@ extractor's docstring (verified against live pages in 2026). It is the
 smallest markup that exercises each rule — not a full saved page — so when a
 test fails you can read the whole input at a glance.
 """
-from search_page_extractors import extract_ebay_grid, extract_grailed_grid, extract_search_grid
+from search_page_extractors import (
+    extract_ebay_grid,
+    extract_grailed_grid,
+    extract_search_grid,
+    extract_stockx_grid,
+    extract_vinted_grid,
+)
 
 # ── Grailed ─────────────────────────────────────────────────────────────────
 
 
 def grailed_card(listing_path, title, price, size="xl", img="https://media.grailed.com/a.jpg"):
-    # Class names carry hash suffixes in production (CSS Modules), which is
-    # why the extractor matches on prefixes like `UserItem_root`.
+    # Current markup (verified 2026-12-05): CSS-Module classes are
+    # `<hash>_<role>` with no component name, and the price sits OUTSIDE the
+    # anchor. This is the shape that broke the old `UserItem_root` selector.
+    return f"""
+    <div class="Ok0BZq_root GLxJ8a_feedItem">
+      <a href="{listing_path}" class="Ok0BZq_link">
+        <div class="Ok0BZq_badge"></div>
+        <div class="Ok0BZq_listingCoverPhoto"><img alt="Nike {title}" class="BfKz9a_root" src="{img}?"></div>
+        <div class="Ok0BZq_details">
+          <div class="Ok0BZq_designerAndSize">
+            <p class="Vs3Gha_text lQD-lW_smallTitle Ok0BZq_designer">Nike</p>
+            <p class="Vs3Gha_text lQD-lW_smallTitle Ok0BZq_size">{size}</p>
+          </div>
+          <span class="Vs3Gha_text D8gXWa_footnote Ok0BZq_title">{title}</span>
+        </div>
+      </a>
+      <div class="Ok0BZq_priceAndHeart"><div class="_34waEa_root"><span class="zdA3fW_root" data-testid="Current">{price}</span></div></div>
+    </div>"""
+
+
+def legacy_grailed_card(listing_path, title, price, size="xl", img="https://media.grailed.com/a.jpg"):
+    # Pre-2026-12 markup: `<Component>_<role>__<hash>` classes. Kept so a
+    # rollback on Grailed's side doesn't silently zero us out either.
     return f"""
     <div class="UserItem_root__x9f2a">
       <a href="{listing_path}"><img class="CoverPhoto_photo__k2" src="{img}"></a>
@@ -41,13 +68,43 @@ def test_grailed_extracts_all_fields():
     }
 
 
+def test_grailed_legacy_markup_still_extracts():
+    html = legacy_grailed_card("/listings/9-old?g_aidx=a", "Old Card", "$1,200", size="m")
+    [row] = extract_grailed_grid(html)
+    assert (row["url"], row["title"], row["price"], row["size"], row["imageUrl"]) == (
+        "https://www.grailed.com/listings/9-old", "Old Card", 1200.0, "m", "https://media.grailed.com/a.jpg",
+    )
+
+
+def test_grailed_role_match_ignores_lookalike_classes():
+    # `lQD-lW_smallTitle` sits on the designer/size <p>s; it must not be
+    # mistaken for the title.
+    [row] = extract_grailed_grid(grailed_card("/listings/1-x", "Real Title", "$5"))
+    assert row["title"] == "Real Title"
+
+
+def test_grailed_title_falls_back_to_image_alt():
+    html = grailed_card("/listings/1-x", "", "$5")
+    [row] = extract_grailed_grid(html)
+    assert row["title"] == "Nike"
+
+
+def test_grailed_cards_are_not_merged():
+    # Two adjacent cards: each must get its OWN price, not the first one's.
+    html = '<div class="feed">' + grailed_card("/listings/1-a", "A", "$10") + grailed_card("/listings/2-b", "B", "$20") + "</div>"
+    rows = extract_grailed_grid(html)
+    assert [(r["title"], r["price"]) for r in rows] == [("A", 10.0), ("B", 20.0)]
+
+
 def test_grailed_respects_limit():
     html = "".join(grailed_card(f"/listings/{i}-x", f"item {i}", "$10") for i in range(10))
     assert len(extract_grailed_grid(html, limit=3)) == 3
 
 
 def test_grailed_skips_cards_without_a_listing_link():
-    html = '<div class="UserItem_root__x"><span class="UserItem_title__y">ad tile</span></div>'
+    html = '<div class="Ok0BZq_root"><span class="Ok0BZq_title">ad tile</span></div>'
+    # A bare /listings/ link with no price (nav, "similar" text link) is not a card.
+    html += '<nav><a href="/listings/999-nav-link">see more</a></nav>'
     html += grailed_card("/listings/1-real", "real item", "$5")
     rows = extract_grailed_grid(html)
     assert [r["title"] for r in rows] == ["real item"]
@@ -120,3 +177,100 @@ def test_ebay_card_without_subtitle_has_no_condition_or_size():
 def test_dispatch_routes_to_platform_extractor():
     html = ebay_card("333", "Via dispatch", "$9.99")
     assert extract_search_grid("ebay", html) == extract_ebay_grid(html)
+
+
+# ── StockX ──────────────────────────────────────────────────────────────────
+
+
+def stockx_tile(slug, title, price, img="https://images.stockx.com/images/x.jpg", testid="ProductTile"):
+    # "unifiedProductTile" design (verified 2026-12-05): no inner data-testids.
+    return f"""
+    <div data-component="brand-tile" data-testid="{testid}">
+      <div class="unifiedProductTile__root unifiedProductTile__root--imageRatio_square css-0">
+        <a class="unifiedProductTile__hitArea unifiedProductTile__hitArea--imageRatio_square" aria-label="{title}" href="/{slug}"></a>
+        <img alt="{title}" class="unifiedProductTile__image" src="{img}">
+        <div class="unifiedProductTile__title css-0"><p class="chakra-text unifiedProductTile__titleText">{title}</p></div>
+        <div class="unifiedProductTile__meta"><p class="unifiedProductTile__metaText">New &amp; Verified</p></div>
+        <div class="unifiedProductTile__price">
+          <span class="unifiedProductTile__pricePrimary"><span class="unifiedProductTile__priceAmount">{price}</span></span>
+          <span class="unifiedProductTile__priceSecondary">$72 incl.</span>
+        </div>
+      </div>
+    </div>"""
+
+
+def test_stockx_extracts_current_tile():
+    [row] = extract_stockx_grid(stockx_tile("air-jordan-1-low", "Jordan 1 Low", "$1,065"))
+    assert row == {
+        "url": "https://stockx.com/air-jordan-1-low",
+        "title": "Jordan 1 Low",
+        # Lowest ask (priceAmount), never the fee-inclusive priceSecondary.
+        "price": 1065.0,
+        "currency": "USD",
+        "isSold": False,
+        "condition": None,
+        "imageUrl": "https://images.stockx.com/images/x.jpg",
+        "size": None,
+    }
+
+
+def test_stockx_skips_sponsored_variant_tiles_and_nulls_placeholder_image():
+    html = stockx_tile("ad", "Sponsored", "$1", testid="VariantTile")
+    html += stockx_tile("real", "Real", "$5", img="https://stockx-assets.imgix.net/media/Product-Placeholder-Default-2021.jpg")
+    [row] = extract_stockx_grid(html)
+    assert (row["title"], row["imageUrl"]) == ("Real", None)
+
+
+def test_stockx_legacy_testid_tile_still_extracts():
+    html = """
+    <div data-testid="ProductTile">
+      <a data-testid="productTile-ProductSwitcherLink" href="/old-slug">
+        <img src="https://images.stockx.com/images/o.jpg">
+        <p data-testid="product-tile-title">Old Tile</p>
+        <p data-testid="product-tile-lowest-ask-amount">$319</p>
+      </a>
+    </div>"""
+    [row] = extract_stockx_grid(html)
+    assert (row["url"], row["title"], row["price"]) == ("https://stockx.com/old-slug", "Old Tile", 319.0)
+
+
+# ── Vinted ──────────────────────────────────────────────────────────────────
+
+VINTED_META = "Kids Carhart Coat, brand: Carhartt, condition: Very good, size: 10, 40.00 $, 43.50 $"
+
+
+def vinted_card(item_id, meta=VINTED_META, price="$40.00", meta_on_anchor=False):
+    # Current markup (verified 2026-12-05): the metadata string lives on a
+    # child <div title>, in the aria-labelledby span, and in img@alt, NOT on
+    # the overlay <a>'s own @title (where it was until 2026-12).
+    a_title = f' title="{meta}"' if meta_on_anchor else ""
+    inner_title = "" if meta_on_anchor else f' title="{meta}"'
+    return f"""
+    <div class="NoC3Da_new-item-box__container" data-testid="product-item-id-{item_id}">
+      <img alt="{meta}" src="https://images1.vinted.net/{item_id}.webp">
+      <a aria-labelledby="lbl{item_id}" class="NoC3Da_new-item-box__overlay"{a_title} href="/items/{item_id}-coat?referrer=catalog">
+        <span hidden id="lbl{item_id}">{meta}</span>
+        <div aria-hidden="true"{inner_title}><div></div></div>
+      </a>
+      <p data-testid="product-item-id-{item_id}--price-text">{price}</p>
+    </div>"""
+
+
+def test_vinted_extracts_current_markup():
+    [row] = extract_vinted_grid(vinted_card(11))
+    assert row == {
+        "url": "https://www.vinted.com/items/11-coat",
+        "title": "Kids Carhart Coat",
+        "price": 40.0,
+        "currency": "USD",
+        "isSold": False,
+        "condition": "Very good",
+        "imageUrl": "https://images1.vinted.net/11.webp",
+        "size": "10",
+    }
+
+
+def test_vinted_legacy_anchor_title_still_extracts():
+    [row] = extract_vinted_grid(vinted_card(12, meta_on_anchor=True))
+    assert (row["title"], row["size"], row["condition"]) == ("Kids Carhart Coat", "10", "Very good")
+

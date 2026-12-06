@@ -147,6 +147,9 @@ Fixed 2026-07-25 for the luxury set: `filterAuthentic()` in `app/api/compare/ref
 
 ## Recent changes
 
+**2026-12-05: Native platform audit from the Docker sidecar; Grailed, StockX, Vinted, ThredUp fixed, eBay blocked**
+Grailed (CSS-Module format change), StockX (tile redesign) and Vinted (metadata moved, so titles were empty) had drifted; ThredUp lacked patchright's own Chromium in the image. All four now return 24/24 complete results; Depop, Mercari, Vestiaire and Poshmark were already fine. eBay now serves a JS challenge that headless Chromium can't clear, so its results depend on the Firecrawl fallback. Details: `docs/core/PITFALLS.md` and `docs/core/PLATFORM_STATUS.md`.
+
 **2026-12-05: Step 3: Docker images for the sidecar and web app (branch `devops/docker`)**
 Added `crawl4ai-service/Dockerfile` (Python 3.11 slim + Playwright Chromium), a multi-stage root `Dockerfile` (Next.js `output: "standalone"`, 448 MB), `.dockerignore`s, `docker-compose.yml`, and a pinned `requirements.lock`. Unified the sidecar URL env var on `CRAWL4AI_URL`. `next build` needs the Supabase service key as a build secret; the Supabase project is currently **paused (INACTIVE)**, so DB-backed pages render without data. Details: [`docs/DEVOPS_PLAN.md`](DEVOPS_PLAN.md).
 
@@ -158,11 +161,6 @@ Rewrote all history with `git filter-repo` before going public: removed the `arc
 
 **2026-09-15: Supabase legacy API keys disabled — closes the last open security item**
 The `service_role` key that was committed in plaintext across 7 files (2026-08-15) had already been rotated to a new `sb_secret_...` key everywhere it was consumed (`.env`, n8n, scripts). The one remaining step — disabling the legacy JWT itself in Supabase's dashboard (API Keys → "Legacy anon, service_role API keys" tab) — is now done. The old key is dead; its plaintext copy still sits in git history but is worthless. Rewriting history remains deliberately skipped (a force-push would break existing clones, and the repo is private) — revisit only if the repo is ever made public.
-
-
-**2026-09-15: Bing AI Performance found 6,189 Copilot citations; repo archived and stripped for storage**
-Owner supplied Bing Webmaster Tools AI Performance data that had gone unexamined for three months. Over the same 90 days GSC recorded 176 organic clicks, Microsoft Copilot and partner surfaces cited thecrawli.com **6,189 times** (avg 9 distinct pages/day, peak 314 on 2026-09-02) — **35x more citations than clicks.** Citations were 0.6/day before 2026-07-09 and 92/day after, and 2026-07-09 is the date `PITFALLS.md` records the Bing Submission API being adopted; the alignment is exact but is one undated correlation on one domain, not a proven cause. This **validates the Step 3 decision** to treat compare pages as an AI-answer-engine surface and stop measuring them on clicks (see `COMPETITIVE_POSITIONING.md` §5 Step 3), and **does not reopen** writing posts — a citation is not a visit, and these citations coincide with the flattest stretch of the funnel. Caveats recorded: the Jul 27-Aug 6 and Aug 21-23 gaps snap back to 149 and 230 so are almost certainly reporting gaps (true total likely higher), "citation" is Microsoft's undocumented definition, and this covers Bing/Copilot only. Also this session: wrote `docs/CRAWLI_TEARDOWN.html` (full system walkthrough), condensed `docs/superpowers/` into `docs/ARCHIVED_SPECS.md` and repointed all 10 references to it including 6 in source comments and 2 pre-existing dangles, and stripped 1.85 GB of regenerable dependencies with restore steps in `docs/RESTORE.md`. `npx tsc --noEmit` clean before stripping.
-
 
 
 
