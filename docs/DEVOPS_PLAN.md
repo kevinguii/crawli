@@ -10,7 +10,7 @@ was archived (2026-09-15). The production server (Hetzner, `5.78.187.97`) is **s
 means pushing images to a registry and pulling/running them locally (Mac) or into a local k8s cluster.
 
 Working style: one step at a time, explain the concepts as we go, and keep answers direct.
-Work happens on branch **`devops/ci-docker`**, not `main`.
+One branch + PR per step, cut from `main` (steps 1–2: `devops/ci-docker`, PR #1). Never commit to `main` directly; the owner commits, pushes and merges.
 
 ## Status board
 
@@ -97,4 +97,4 @@ What step 2 added:
 
 - **2026-12-05**: Overview + concepts (images vs containers, multi-stage/standalone, layer caching,
   compose, CI vs CD, push vs pull deploys, what k8s is). Created branch `devops/ci-docker`. Completed
-  step 1 (above). Wrote step 2 workflow; ESLint baselined to 0 errors. Not yet committed/pushed.
+  step 1 (above). Wrote step 2 workflow; ESLint baselined to 0 errors, unused-var warnings cleared. CI green on PR #1; owner merging. Decided to keep the `push: main` trigger (re-tests the merged result; step 4 builds on it).
