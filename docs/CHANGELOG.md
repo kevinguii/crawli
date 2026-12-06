@@ -8,6 +8,9 @@ specific change. Current state, open issues, and the newest five sessions are in
 
 ---
 
+**2026-11-22: Git history scrubbed and repo published as a portfolio piece**
+Rewrote all history with `git filter-repo` before going public: removed the `archive/db/` shutdown DB dump (user emails), redacted every leaked credential (Supabase `service_role` and n8n JWTs, Google OAuth client secret + refresh token; the Google client was also deleted), replaced the owner's personal email and handles with placeholders, and dropped screenshots containing personal or third-party data. Recreated the GitHub repo as `kevinguii/crawli` so no pre-rewrite commit stays reachable; moved HANDOFF/RESTORE/SCALING into `docs/` and rewrote the README as a reviewer-facing overview above the full teardown.
+
 **2026-09-15: Supabase legacy API keys disabled — closes the last open security item**
 The `service_role` key that was committed in plaintext across 7 files (2026-08-15) had already been rotated to a new `sb_secret_...` key everywhere it was consumed (`.env`, n8n, scripts). The one remaining step — disabling the legacy JWT itself in Supabase's dashboard (API Keys → "Legacy anon, service_role API keys" tab) — is now done. The old key is dead; its plaintext copy still sits in git history but is worthless. Rewriting history remains deliberately skipped (a force-push would break existing clones, and the repo is private) — revisit only if the repo is ever made public.
 

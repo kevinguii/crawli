@@ -147,6 +147,9 @@ Fixed 2026-07-25 for the luxury set: `filterAuthentic()` in `app/api/compare/ref
 
 ## Recent changes
 
+**2026-12-06: Step 5: deploy from GHCR to the Mac (branch `devops/deploy-local`)**
+`docker-compose.deploy.yml` runs the CI-pushed images (`image:` a SHA tag, no `build:`); `scripts/deploy.sh <sha>` pulls, `up -d --wait`, smoke-tests, records the good SHA in `.deploy/current_sha` and rolls back to it on failure. Verified: real deploy healthy, bad tag rolled back. Details in `docs/DEVOPS_PLAN.md`.
+
 **2026-12-05: Step 4: image workflow `.github/workflows/images.yml` (branch `devops/ci-images`)**
 PRs build both images on native amd64 + arm64 runners (no push). Pushes to `main` also run `docker compose up` + `scripts/docker-smoke-test.sh`, push per-arch tags to GHCR, then join them into multi-arch `:<sha>` and `:latest` (`ghcr.io/kevinguii/crawli-{web,sidecar}`). Runs in exercise mode with dummy Supabase values (no secrets set); the checklist for real use is in DEVOPS_PLAN "Before real prod". Details: [`docs/DEVOPS_PLAN.md`](DEVOPS_PLAN.md).
 
@@ -158,10 +161,6 @@ Added `crawl4ai-service/Dockerfile` (Python 3.11 slim + Playwright Chromium), a 
 
 **2026-12-05: DevOps learning program started (branch `devops/ci-docker`)**
 Added ruff + pytest to the sidecar (48 unit tests incl. a TS↔Python platform-parity check) and a GitHub Actions CI workflow (ruff, pytest, eslint, tsc), as the first steps of a Docker → CI/CD → Kubernetes exercise. ESLint baselined from 23 errors to 0 (3 React Compiler rules downgraded to warn). Plan, status board and findings live in [`docs/DEVOPS_PLAN.md`](DEVOPS_PLAN.md).
-
-**2026-11-22: Git history scrubbed and repo published as a portfolio piece**
-Rewrote all history with `git filter-repo` before going public: removed the `archive/db/` shutdown DB dump (user emails), redacted every leaked credential (Supabase `service_role` and n8n JWTs, Google OAuth client secret + refresh token; the Google client was also deleted), replaced the owner's personal email and handles with placeholders, and dropped screenshots containing personal or third-party data. Recreated the GitHub repo as `kevinguii/crawli` so no pre-rewrite commit stays reachable; moved HANDOFF/RESTORE/SCALING into `docs/` and rewrote the README as a reviewer-facing overview above the full teardown.
-
 
 
 ## Environment setup
