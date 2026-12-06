@@ -39,12 +39,12 @@ from extractors import (
     get_extraction_options,
     get_prompt,
 )
-from structured_extractors import PLATFORM_EXTRACTORS, extract_structured
 from search_page_extractors import (
     SEARCH_PAGE_PLATFORMS,
     extract_search_grid,
     search_url_for,
 )
+from structured_extractors import PLATFORM_EXTRACTORS, extract_structured
 
 # Load .env from parent directory (project root)
 load_dotenv(os.path.join(os.path.dirname(__file__), '..', '.env'))
@@ -310,7 +310,7 @@ async def _restart_crawler_once(idx: int, *, force: bool = False, reason: str = 
             old = _crawler_pool[idx]
             if old is not None:
                 await old.close()
-        except Exception:  # noqa: BLE001: close may itself error on a dead pipe
+        except Exception:  # noqa: BLE001 — close may itself error on a dead pipe
             log.exception("[crawler] pool[%d] close errored during restart (continuing)", idx)
         try:
             from crawl4ai import AsyncWebCrawler, BrowserConfig
@@ -406,7 +406,7 @@ async def _clear_context_cookies(c) -> None:
         for ctx in list(contexts.values()):
             try:
                 await ctx.clear_cookies()
-            except Exception:  # noqa: BLE001: best effort, never break the render path
+            except Exception:  # noqa: BLE001 — best effort, never break the render path
                 pass
     except Exception:  # noqa: BLE001
         pass
@@ -457,6 +457,7 @@ def resolve_llm() -> Optional[tuple[str, Optional[str]]]:
 async def lifespan(app: FastAPI):
     global crawler, _render_semaphore, _http_semaphore, _restart_lock, _pool_cycle, _pool_pick_lock, _thredup_semaphore
     import itertools
+
     from crawl4ai import AsyncWebCrawler, BrowserConfig
 
     # Bind asyncio primitives to the running event loop.
@@ -1176,7 +1177,7 @@ async def expand_query(req: ExpandQueryRequest):
             },
             normalized=ExpandedQueryNormalized(**(data.get("normalized") or {})),
         )
-    except Exception as exc:  # noqa: BLE001: expansion is best-effort enrichment
+    except Exception as exc:  # noqa: BLE001 — expansion is best-effort enrichment
         log.warning("[expand-query] failed for %r: %s", req.query, exc)
 
     with _cache_lock:
@@ -1256,7 +1257,7 @@ async def identify_photo(req: IdentifyPhotoRequest):
             status_code=504,
             content={"error": "photo identification timed out"},
         )
-    except Exception as exc:  # noqa: BLE001: surfaced to the caller, not swallowed
+    except Exception as exc:  # noqa: BLE001 — surfaced to the caller, not swallowed
         log.warning("[identify-photo] failed: %s", exc)
         return JSONResponse(
             status_code=502,
@@ -1379,7 +1380,7 @@ async def scrape(req: ScrapeRequest):
 
         # Token usage logging, default-off (TOKEN_TRACKING=1 to enable).
         try:
-            from token_tracker import log_extraction, is_enabled
+            from token_tracker import is_enabled, log_extraction
             if is_enabled():
                 log_extraction(
                     platform=req.platform,
@@ -1387,7 +1388,7 @@ async def scrape(req: ScrapeRequest):
                     strategy=strategy,
                     model=provider,
                 )
-        except Exception as _exc:  # noqa: BLE001: tracking must never break scraping
+        except Exception as _exc:  # noqa: BLE001 — tracking must never break scraping
             log.debug("token_tracker log_extraction failed: %s", _exc)
 
         if not result.success or not result.extracted_content:
@@ -1410,7 +1411,7 @@ async def scrape(req: ScrapeRequest):
             _scrape_cache[cache_key] = listing
         return ScrapeResponse(result=listing)
 
-    except Exception as exc:  # noqa: BLE001: match firecrawl.ts swallow-and-null behaviour
+    except Exception as exc:  # noqa: BLE001 — match firecrawl.ts swallow-and-null behaviour
         log.exception("scrape failed for %s: %s", req.url, exc)
         return ScrapeResponse(result=None)
 
@@ -1474,7 +1475,7 @@ async def _datacenter_block_probe(url: str) -> bool:
         async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as cx:
             r = await cx.get(url, headers={"User-Agent": _PROBE_UA})
         return r.status_code in (403, 429)
-    except Exception:  # noqa: BLE001: probe is best-effort; on error assume not blocked
+    except Exception:  # noqa: BLE001 — probe is best-effort; on error assume not blocked
         return False
 
 

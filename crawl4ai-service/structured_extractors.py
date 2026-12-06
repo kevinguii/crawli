@@ -65,7 +65,7 @@ def _iter_jsonld(soup: BeautifulSoup):
             continue
         try:
             data = json.loads(body)
-        except Exception:  # noqa: BLE001: sites sometimes embed broken JSON-LD
+        except Exception:  # noqa: BLE001 — sites sometimes embed broken JSON-LD
             continue
         if isinstance(data, list):
             yield from data
@@ -246,7 +246,7 @@ def _jsonld_product_color(soup: BeautifulSoup) -> Optional[str]:
         if not product:
             return None
         return _extract_color_from_product(product)
-    except Exception:  # noqa: BLE001: never let this break price/title extraction
+    except Exception:  # noqa: BLE001 — never let this break price/title extraction
         return None
 
 

@@ -12,7 +12,22 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Not app code: one-off marketing/archive scripts (CommonJS, never shipped).
+    "docs/**",
+    "archive/**",
   ]),
+  {
+    // Baseline for CI adoption (2026-12-05, docs/DEVOPS_PLAN.md). These React
+    // Compiler rules arrived with eslint-config-next 16 and flag 12 existing
+    // spots in working code. Fixing them changes component logic, which needs
+    // in-browser verification, so they're warnings (visible, not blocking)
+    // until fixed. Flip back to "error" once `npx eslint .` shows none.
+    rules: {
+      "react-hooks/set-state-in-effect": "warn",
+      "react-hooks/immutability": "warn",
+      "react-hooks/preserve-manual-memoization": "warn",
+    },
+  },
 ]);
 
 export default eslintConfig;

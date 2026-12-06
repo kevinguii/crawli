@@ -102,3 +102,7 @@ docs/marketing/shorts-production/**/*.png
 docs/marketing/shorts-production/**/*.jpg
 docs/marketing/shorts-production/**/*.wav
 docs/marketing/shorts-production/**/*.mp3
+
+# DevOps program (docs/DEVOPS_PLAN.md): local test venvs + tool caches
+/crawl4ai-service/.venv*
+.ruff_cache/

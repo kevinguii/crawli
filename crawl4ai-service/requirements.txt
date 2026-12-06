@@ -5,3 +5,8 @@ pydantic>=2.8
 python-dotenv>=1.0
 litellm>=1.50
 cachetools>=5.3
+# Imported directly by search_page_extractors.py / structured_extractors.py.
+# Previously only arrived transitively via crawl4ai; declared explicitly so a
+# crawl4ai dependency change can't silently remove them.
+beautifulsoup4>=4.12
+lxml>=5.0
