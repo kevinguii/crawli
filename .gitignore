@@ -109,3 +109,6 @@ docs/marketing/shorts-production/**/*.mp3
 
 # scripts/deploy.sh state (last good SHA)
 /.deploy/
+
+# Eval run output (CI uploads it as an artifact; the committed reference is evals/baseline.json)
+evals/results.json

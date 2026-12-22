@@ -8,6 +8,9 @@ specific change. Current state, open issues, and the newest five sessions are in
 
 ---
 
+**2026-12-05: Native platform audit from the Docker sidecar; Grailed, StockX, Vinted, ThredUp fixed, eBay blocked**
+Grailed (CSS-Module format change), StockX (tile redesign) and Vinted (metadata moved, so titles were empty) had drifted; ThredUp lacked patchright's own Chromium in the image. All four now return 24/24 complete results; Depop, Mercari, Vestiaire and Poshmark were already fine. eBay now serves a JS challenge that headless Chromium can't clear, so its results depend on the Firecrawl fallback. Details: `docs/core/PITFALLS.md` and `docs/core/PLATFORM_STATUS.md`.
+
 **2026-12-05: Step 3: Docker images for the sidecar and web app (branch `devops/docker`)**
 Added `crawl4ai-service/Dockerfile` (Python 3.11 slim + Playwright Chromium), a multi-stage root `Dockerfile` (Next.js `output: "standalone"`, 448 MB), `.dockerignore`s, `docker-compose.yml`, and a pinned `requirements.lock`. Unified the sidecar URL env var on `CRAWL4AI_URL`. `next build` needs the Supabase service key as a build secret; the Supabase project is currently **paused (INACTIVE)**, so DB-backed pages render without data. Details: [`docs/DEVOPS_PLAN.md`](DEVOPS_PLAN.md).
 
