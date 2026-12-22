@@ -38,7 +38,10 @@ PLATFORM_PROMPTS = {
         "Ignore prices from related/similar listings shown lower on the page. "
         "Set isSold=true if ANY of the following are visible: a 'SOLD' badge or banner on the "
         "main listing, the text 'This listing has been sold', or the listing being marked "
-        "out of stock / no longer available. Look near the top of the page for sold status."
+        "out of stock / no longer available. Look near the top of the page for sold status. "
+        "A sold listing still has a price: on sold pages the item's own card (its title, then its price "
+        "and original price) comes right after the sold banner and can appear under an 'Other ... you may "
+        "like' heading. Report that card's price; do not return null for a sold listing's price."
     ),
     "vestiaire": (
         "Extract the current asking price as the price field. "
@@ -88,19 +91,11 @@ def get_crawler_options(platform: str) -> dict:
     return PLATFORM_CRAWLER_OPTIONS.get(platform, {})
 
 
-# Per-platform overrides for LLMExtractionStrategy kwargs.
-# eBay listing pages render to ~50K chars of markdown; without chunking,
-# gpt-4o-mini struggles to produce schema-valid JSON in one shot and the
-# strategy returns empty extracted_content.
-PLATFORM_EXTRACTION_OPTIONS = {
-    "ebay": {"apply_chunking": True},
-}
-
-
-def get_extraction_options(platform: str) -> dict:
-    return PLATFORM_EXTRACTION_OPTIONS.get(platform, {})
+# Long pages (eBay ~50K chars) used to need crawl4ai's chunking. The LLM tier
+# now lives in listing_extraction.py, which truncates the cleaned text instead
+# (MAX_CLEAN_CHARS), so there are no per-platform extraction options any more.
 
 
 # Structured-data extraction (JSON-LD for Depop/Grailed/Poshmark, testid CSS
 # for StockX) lives in structured_extractors.py, that module is the primary
-# extraction tier. LLM extraction below remains as a last resort.
+# extraction tier. LLM extraction (listing_extraction.py) remains as a last resort.

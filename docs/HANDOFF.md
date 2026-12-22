@@ -147,20 +147,23 @@ Fixed 2026-07-25 for the luxury set: `filterAuthentic()` in `app/api/compare/ref
 
 ## Recent changes
 
+**2026-12-22: LLM eval harness + merge gate + Langfuse tracing (branch `evals/harness`, uncommitted)**
+Tier 2 extraction now runs through our own `crawl4ai-service/listing_extraction.py` (replacing crawl4ai's `LLMExtractionStrategy`), traced via `tracing.py` (no-op without `LANGFUSE_*` keys). `evals/` replays 32 captured pages k=3 through it on `openrouter/openai/gpt-4o-mini` and gates PRs against `evals/baseline.json` (93.8%, must-pass 5/5, tolerance 3% from measured zero noise). Start at [`evals/README.md`](evals/README.md).
+
 **2026-12-06: Endpoint tests for the sidecar (TestClient + mocked Playwright/Firecrawl/LLM)**
 `crawl4ai-service/tests/test_endpoints.py` adds 7 tests that hit `/health`, `/scrape-search` and `/expand-query` over HTTP, with the browser render, Firecrawl and `litellm` replaced by `mocker.patch`. Closes the gap where all 48 existing tests were pure-function unit tests. Details: [`docs/DEVOPS_PLAN.md`](DEVOPS_PLAN.md) step 1.
+
 
 **2026-12-06: DevOps program closed after step 5; Kubernetes skipped**
 Owner decision: a single app + sidecar doesn't need k8s. The repo now has PR checks, GHCR images per SHA, and `scripts/deploy.sh <sha>` (deploy + rollback). Quickest way to run the archived app: `scripts/deploy.sh $(git rev-parse origin/main)` with a `.env`. See `docs/DEVOPS_PLAN.md`.
 
+
 **2026-12-06: Step 5: deploy from GHCR to the Mac (branch `devops/deploy-local`)**
 `docker-compose.deploy.yml` runs the CI-pushed images (`image:` a SHA tag, no `build:`); `scripts/deploy.sh <sha>` pulls, `up -d --wait`, smoke-tests, records the good SHA in `.deploy/current_sha` and rolls back to it on failure. Verified: real deploy healthy, bad tag rolled back. Details in `docs/DEVOPS_PLAN.md`.
 
+
 **2026-12-05: Step 4: image workflow `.github/workflows/images.yml` (branch `devops/ci-images`)**
 PRs build both images on native amd64 + arm64 runners (no push). Pushes to `main` also run `docker compose up` + `scripts/docker-smoke-test.sh`, push per-arch tags to GHCR, then join them into multi-arch `:<sha>` and `:latest` (`ghcr.io/kevinguii/crawli-{web,sidecar}`). Runs in exercise mode with dummy Supabase values (no secrets set); the checklist for real use is in DEVOPS_PLAN "Before real prod". Details: [`docs/DEVOPS_PLAN.md`](DEVOPS_PLAN.md).
-
-**2026-12-05: Native platform audit from the Docker sidecar; Grailed, StockX, Vinted, ThredUp fixed, eBay blocked**
-Grailed (CSS-Module format change), StockX (tile redesign) and Vinted (metadata moved, so titles were empty) had drifted; ThredUp lacked patchright's own Chromium in the image. All four now return 24/24 complete results; Depop, Mercari, Vestiaire and Poshmark were already fine. eBay now serves a JS challenge that headless Chromium can't clear, so its results depend on the Firecrawl fallback. Details: `docs/core/PITFALLS.md` and `docs/core/PLATFORM_STATUS.md`.
 
 
 ## Environment setup

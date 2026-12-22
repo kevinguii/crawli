@@ -1,0 +1,3 @@
+# Same rules as the sidecar. src tells isort which imports are ours.
+extend = "../crawl4ai-service/pyproject.toml"
+src = [".", "../crawl4ai-service"]
