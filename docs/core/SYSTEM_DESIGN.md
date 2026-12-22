@@ -374,9 +374,14 @@ _scheduled_render(platform, url):
                        │ None
   TIER 2 — LLM fallback (~$0.001/listing)
   ┌──────────────────────────────────────────────────┐
-  │ LLMExtractionStrategy via litellm → gpt-4o-mini  │
-  │ Scopes markdown to target_elements (main product)│
-  │ Drops "More from seller", "Similar items", footer│
+  │ listing_extraction.py (our code, not crawl4ai's │
+  │ LLMExtractionStrategy since 2026-12-21):         │
+  │ clean → prompt → litellm (JSON mode) → pydantic  │
+  │ Scopes text to target_elements, falls back to    │
+  │ <body>; drops scripts; truncates at 40k chars    │
+  │ Strict schema + one repair retry on invalid JSON │
+  │ Reuses Tier 1's render (no second page load)     │
+  │ Graded offline by evals/ (golden set, CI gate)   │
   │ Platform-specific prompts:                       │
   │   stockx:   "Lowest Ask, not Last Sale"          │
   │   grailed:  "detect sold badge"                  │

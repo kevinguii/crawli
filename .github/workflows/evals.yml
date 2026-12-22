@@ -1,0 +1,120 @@
+# LLM eval gate: replays the golden set (evals/golden.jsonl) through the
+# production extraction code with a real model and compares against
+# evals/baseline.json. See evals/README.md.
+#
+# Required check: "Evals (golden set)". Why there's no workflow-level `paths:`
+# filter: a required check whose workflow never starts stays "Expected —
+# waiting" forever and blocks the merge. Instead the workflow always starts,
+# the `changes` job decides, and the eval job is skipped (job-level `if:`)
+# when no LLM-facing file changed. GitHub counts a skipped required job as
+# passing.
+name: Evals
+
+on:
+  pull_request:
+  workflow_dispatch: # manual run, e.g. to produce a new baseline
+
+concurrency:
+  group: evals-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Detect LLM-facing changes
+    runs-on: ubuntu-latest
+    outputs:
+      llm: ${{ steps.diff.outputs.llm }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # need the base commit to diff against
+
+      - id: diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # Files that change what the model sees or how its output is judged.
+          PATTERN: '^(crawl4ai-service/(listing_extraction|extractors|tracing)\.py|evals/|\.github/workflows/evals\.yml)'
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "llm=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # github.sha is the PR's test merge commit, so base..merge = this PR's changes.
+          matched=$(git diff --name-only "$BASE_SHA" "${{ github.sha }}" | grep -E "$PATTERN" || true)
+          if [ -n "$matched" ]; then
+            echo "LLM-facing files changed:"; echo "$matched"
+            echo "llm=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No LLM-facing files changed; the eval job will be skipped."
+            echo "llm=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  evals:
+    name: Evals (golden set)
+    needs: changes
+    # Runs when LLM files changed. Also runs when `changes` itself failed:
+    # otherwise a broken detector would skip the eval, and a skipped required
+    # check counts as passing.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.llm == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      EVAL_LLM_API_KEY: ${{ secrets.EVAL_LLM_API_KEY }}
+      EVAL_MODEL: ${{ vars.EVAL_MODEL }}
+      # Optional: with these set, every eval run is traced (environment "eval")
+      # and the gate report links each flipped case to its trace. Without them
+      # tracing is a no-op and the gate still works.
+      LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+      LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+      LANGFUSE_BASE_URL: ${{ vars.LANGFUSE_BASE_URL }}
+    steps:
+      - name: Refuse to skip when change detection failed
+        if: needs.changes.result != 'success'
+        run: |
+          echo "::error::The 'changes' job did not succeed, so we can't tell whether this PR touches LLM code. Failing instead of skipping."
+          exit 1
+
+      - name: Require API key and model
+        # Fork PRs get no repository secrets (by design), so this fails clearly
+        # instead of running without a key and "passing" on errors.
+        run: |
+          if [ -z "$EVAL_LLM_API_KEY" ]; then
+            echo "::error::Secret EVAL_LLM_API_KEY is not available to this run. PRs from forks don't receive repository secrets, so the eval can't run here: a maintainer has to push the branch to this repository (or use 'Run workflow') to evaluate it."
+            exit 1
+          fi
+          if [ -z "$EVAL_MODEL" ]; then
+            echo "::error::Repository variable EVAL_MODEL is not set (Settings > Secrets and variables > Actions > Variables)."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: evals/requirements.txt
+
+      - name: Install eval dependencies
+        run: pip install -r evals/requirements.txt
+
+      - name: Lint + unit-test the harness (free, before spending tokens)
+        run: |
+          ruff check evals
+          pytest -q evals/tests
+
+      - name: Run golden set (k=3)
+        run: python evals/run.py --model "$EVAL_MODEL" --api-key-env EVAL_LLM_API_KEY
+
+      - name: Gate against baseline
+        run: python evals/compare.py
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: eval-results
+          path: evals/results.json
+          if-no-files-found: warn

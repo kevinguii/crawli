@@ -459,6 +459,15 @@ Before assuming a bad title/snippet caused 0 clicks despite decent position, run
 
 ## LLM / sidecar
 
+**Tier 2 prompt edits must go through the eval gate (`evals/`), found 2026-12-22**
+Prompt sensitivity is much larger than sampling noise on gpt-4o-mini: 0 flaky cases in 576 eval runs at temperature 0, yet unrelated one-line prompt edits flipped `posh_sold_coach_teri` and `grailed_performa_shirt` on and off. Two concrete traps: (1) pasting a JSON *schema* (`{"price": {"type": "number", "description": ...}}`) into the prompt makes the model echo that shape in ~10% of replies; give an output template instead. (2) Writing a field as `<boolean or null>` makes the model return null whenever the page is silent (StockX `isSold`). Run `python evals/run.py --model openrouter/openai/gpt-4o-mini && python evals/compare.py` before merging any change to `listing_extraction.py` or `extractors.py` prompts.
+
+**`main.py` loads the repo-root `.env` at import, so tests see real keys**
+Anything that reads env vars at call time (litellm keys, `tracing.py`'s Langfuse keys) is live during `pytest` unless a fixture removes it. `crawl4ai-service/tests/conftest.py` strips `LANGFUSE_*` for every test; do the same for any new key-driven side effect.
+
+**Langfuse Cloud removed its v3 read API on 2026-11-16**
+`GET /api/public/traces/{id}` now returns `LANGFUSE_V3_API_REMOVED`. Read traces with `GET /api/public/v2/observations?fields=core,basic,io&fromStartTime=..&toStartTime=..&traceId=..` and group by `traceId`. Ingestion through the Python SDK (v5) is unaffected.
+
 **OpenAI node output shape in n8n**
 The output path is `output[0].content[0].text`, not `message.content`. This has bitten multiple sessions. Verify with the MCP tools or live execution before wiring up an AI node.
 

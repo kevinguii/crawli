@@ -177,3 +177,71 @@ def test_expand_query_survives_llm_error(mocker):
         "aliasesByToken": {},
         "normalized": {"brand": None, "color": None, "condition": None, "size": None},
     }
+
+
+# ── /scrape and /refresh-price LLM tier (listing_extraction.py) ─────────────
+
+LISTING_PAGE = (
+    "<html><head><title>Vintage Levi's 501 | Vinted</title></head><body><main>"
+    "<h1>Vintage Levi's 501</h1><p>45,00 €</p><p>W32 · Very good</p></main></body></html>"
+)
+
+
+def rendered(html):
+    return SimpleNamespace(success=True, html=html, metadata={"title": "t"}, error_message=None)
+
+
+def fake_llm_reply(content):
+    return SimpleNamespace(
+        acompletion=AsyncMock(return_value={
+            "choices": [{"message": {"content": content}}],
+            "usage": {"prompt_tokens": 50, "completion_tokens": 10},
+        }),
+        completion_cost=lambda completion_response: 0.0,
+    )
+
+
+@pytest.fixture
+def llm_on(mocker):
+    main._scrape_cache.clear()
+    mocker.patch.object(main, "resolve_llm", return_value=("gemini/gemini-2.5-flash-lite", "k"))
+
+
+def test_scrape_falls_back_to_llm_and_reuses_tier1_render(mocker, llm_on):
+    render = mocker.patch.object(main, "_arun_with_retry", new=AsyncMock(return_value=rendered(LISTING_PAGE)))
+    mocker.patch.object(main, "_try_structured_extract", return_value=None)  # Tier 1 miss
+    fake = fake_llm_reply('{"title": "Vintage Levi\'s 501", "price": 45, "currency": "EUR", "isSold": false}')
+    mocker.patch.dict(sys.modules, {"litellm": fake})
+
+    resp = client.post("/scrape", json={"url": "https://www.vinted.com/items/1", "platform": "vinted"})
+
+    assert resp.status_code == 200
+    result = resp.json()["result"]
+    assert result["price"] == 45.0 and result["currency"] == "EUR" and result["isSold"] is False
+    render.assert_awaited_once()  # Tier 2 used Tier 1's HTML, no second render
+    assert "45,00 €" in fake.acompletion.await_args.kwargs["messages"][1]["content"]
+
+
+def test_scrape_returns_null_when_llm_finds_no_listing(mocker, llm_on):
+    # A bot-check page: the model is told to return all nulls, and /scrape must
+    # turn that into "no result", not a listing with no title and no price.
+    mocker.patch.object(main, "_arun_with_retry", new=AsyncMock(return_value=rendered(
+        "<html><body><h1>Access denied</h1><p>Please verify you are a human</p></body></html>")))
+    mocker.patch.object(main, "_try_structured_extract", return_value=None)
+    mocker.patch.dict(sys.modules, {"litellm": fake_llm_reply('{"title": null, "price": null}')})
+
+    resp = client.post("/scrape", json={"url": "https://www.thredup.com/product/x", "platform": "thredup"})
+
+    assert resp.json() == {"result": None}
+
+
+def test_refresh_price_llm_tier_uses_rendered_html(mocker, llm_on):
+    mocker.patch.object(main, "_wait_for_domain_slot", new=AsyncMock())
+    mocker.patch.object(main, "_http_semaphore", None)  # Tier 1 (httpx) errors out and is skipped
+    mocker.patch.object(main, "_arun_with_retry", new=AsyncMock(return_value=rendered(LISTING_PAGE)))
+    mocker.patch.object(main, "_try_structured_extract", return_value=None)
+    mocker.patch.dict(sys.modules, {"litellm": fake_llm_reply('{"title": "x", "price": 45, "isSold": true}')})
+
+    resp = client.post("/refresh-price", json={"url": "https://www.vinted.com/items/1", "platform": "vinted"})
+
+    assert resp.json() == {"price": 45.0, "isSold": True, "fetched": True, "tier": "llm", "isGone": False}
