@@ -1,0 +1,18 @@
+# Eval gate thresholds and budgets. Read by run.py (per-case budgets) and
+# compare.py (gates). Changing a number here is a reviewed decision: say why
+# in the PR. Measured on openrouter/openai/gpt-4o-mini, 2026-12-22; see
+# evals/README.md "Why these numbers".
+
+[per_case]
+# A run over budget fails its case even if the fields are right.
+max_latency_s = 15.0          # observed max 5.3s (7.4s when a repair retry fired); ~3x headroom
+max_total_tokens = 24000      # the 40k-char cap is up to ~20k tokens on dense pages (observed 19.7k);
+                              # catches prompt bloat and retries on long pages (2 x 20k)
+
+[gate]
+min_schema_validity = 1.0     # every run must end in schema-valid JSON
+accuracy_tolerance = 0.03     # max drop vs baseline. Noise measured 0 flips in 576 case-runs
+                              # (95% bound ~0.5%/run); 3% allows 2 noise flips (2.1%) but not one
+                              # whole case regressing (3/96 runs = 3.125%)
+max_p95_latency_s = 8.0       # observed p95 2.6-3.0s (6.3s before the schema-echo fix); ~3x
+max_cost_usd = 0.10           # observed $0.031-0.037 per full run (32 cases x k=3); ~3x

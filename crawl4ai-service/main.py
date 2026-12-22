@@ -33,12 +33,9 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from extractors import (
-    LISTING_SCHEMA,
-    get_crawler_options,
-    get_extraction_options,
-    get_prompt,
-)
+import tracing
+from extractors import get_crawler_options
+from listing_extraction import extract_listing, is_empty_listing
 from search_page_extractors import (
     SEARCH_PAGE_PLATFORMS,
     extract_search_grid,
@@ -431,6 +428,7 @@ _PROVIDER_KEY_ENV = {
     "groq": "GROQ_API_KEY",
     "mistral": "MISTRAL_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",  # e.g. LLM_PROVIDER=openrouter/openai/gpt-4o-mini
     "ollama": None,
 }
 
@@ -498,6 +496,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        tracing.flush()  # no-op unless Langfuse is configured
         for i, c in enumerate(_crawler_pool):
             try:
                 await c.close()
@@ -1006,6 +1005,7 @@ def _build_run_cfg(platform: str, *, extraction_strategy=None, attempt: int = 1,
     return CrawlerRunConfig(**cfg_kwargs)
 
 
+@tracing.observe("fetch", capture_input=False, capture_output=False)
 async def _arun_with_retry(url: str, platform: str, *, extraction_strategy=None, scope_to_target: bool = False, crawler_override=None, search_page: bool = False):
     """Run a crawl; on Poshmark-style navigation errors, retry once.
 
@@ -1019,6 +1019,7 @@ async def _arun_with_retry(url: str, platform: str, *, extraction_strategy=None,
     pool member flips its `_dead_pool_indices` entry and triggers background
     recovery instead of being retried into the corpse.
     """
+    tracing.update_span(input={"url": url, "platform": platform, "search_page": search_page})
     if crawler_override is not None:
         c = crawler_override
         idx = -1  # platform-specific crawlers aren't tracked in the pool
@@ -1289,9 +1290,8 @@ def _driver_dead_response(endpoint: str) -> Optional[JSONResponse]:
 
 
 @app.post("/scrape", response_model=ScrapeResponse)
+@tracing.observe("scrape")  # root span: fetch -> structured -> extract_listing
 async def scrape(req: ScrapeRequest):
-    from crawl4ai.extraction_strategy import LLMExtractionStrategy
-
     dead = _driver_dead_response("scrape")
     if dead is not None:
         return dead
@@ -1317,6 +1317,8 @@ async def scrape(req: ScrapeRequest):
         return ScrapeResponse(result=cached)
 
     llm = resolve_llm()
+    rendered_html = ""      # Tier 1's render, reused by Tier 2 instead of rendering twice
+    page_title = None       # for stub mode
 
     try:
         # ── Tier 1: structured-data extraction (JSON-LD / testid CSS) ───────
@@ -1329,8 +1331,9 @@ async def scrape(req: ScrapeRequest):
             if result.success:
                 # Prefer raw HTML: cleaned_html may strip <script> tags that
                 # carry JSON-LD product data.
-                raw_html = getattr(result, "html", None) or getattr(result, "cleaned_html", None) or ""
-                extracted = _try_structured_extract(req.platform, raw_html)
+                rendered_html = getattr(result, "html", None) or getattr(result, "cleaned_html", None) or ""
+                page_title = (getattr(result, "metadata", None) or {}).get("title")
+                extracted = _try_structured_extract(req.platform, rendered_html)
                 if extracted is not None:
                     # StockX legitimately returns price=None for no-Ask listings.
                     # Other platforms only return non-None if they found a price.
@@ -1343,70 +1346,31 @@ async def scrape(req: ScrapeRequest):
             else:
                 log.warning("[structured] crawl failed for %s: %s", req.url, result.error_message)
 
-        # ── Tier 2: LLM extraction (or stub) ─────────────────────────────────
-        if llm is None:
-            # Stub mode: fetch + return only the page title.
+        # Tier 2 needs a rendered page. Render now if Tier 1 didn't get one.
+        if not rendered_html:
             result = await _arun_with_retry(req.url, req.platform)
             if not result.success:
-                log.warning("[stub] crawl failed for %s: %s", req.url, result.error_message)
+                log.warning("[scrape] crawl failed for %s: %s", req.url, result.error_message)
                 return ScrapeResponse(result=None)
-            title = getattr(result, "metadata", {}).get("title") if getattr(result, "metadata", None) else None
+            rendered_html = getattr(result, "html", None) or getattr(result, "cleaned_html", None) or ""
+            page_title = (getattr(result, "metadata", None) or {}).get("title")
+
+        # ── Tier 2: LLM extraction (or stub) ─────────────────────────────────
+        if llm is None:
+            # Stub mode: return only the page title.
             return ScrapeResponse(
-                result=ScrapedListing(url=req.url, title=title if isinstance(title, str) else None),
+                result=ScrapedListing(url=req.url, title=page_title if isinstance(page_title, str) else None),
             )
 
         provider, api_token = llm
-        try:
-            from crawl4ai import LLMConfig as _LLMConfig
-            llm_config = _LLMConfig(provider=provider, api_token=api_token)
-        except ImportError:
-            llm_config = None
+        ext = await extract_listing(rendered_html, req.platform, model=provider, api_key=api_token)
+        _log_llm_tokens(req.platform, req.url, provider, ext)
 
-        strategy_kwargs = dict(
-            schema=LISTING_SCHEMA,
-            extraction_type="schema",
-            instruction=get_prompt(req.platform),
-            apply_chunking=False,
-        )
-        strategy_kwargs.update(get_extraction_options(req.platform))
-        if llm_config is not None:
-            strategy_kwargs["llm_config"] = llm_config
-        else:
-            strategy_kwargs["provider"] = provider
-            strategy_kwargs["api_token"] = api_token
-
-        strategy = LLMExtractionStrategy(**strategy_kwargs)
-        result = await _arun_with_retry(req.url, req.platform, extraction_strategy=strategy, scope_to_target=True)
-
-        # Token usage logging, default-off (TOKEN_TRACKING=1 to enable).
-        try:
-            from token_tracker import is_enabled, log_extraction
-            if is_enabled():
-                log_extraction(
-                    platform=req.platform,
-                    url=req.url,
-                    strategy=strategy,
-                    model=provider,
-                )
-        except Exception as _exc:  # noqa: BLE001 — tracking must never break scraping
-            log.debug("token_tracker log_extraction failed: %s", _exc)
-
-        if not result.success or not result.extracted_content:
-            log.warning("[llm] no extracted content for %s", req.url)
+        if is_empty_listing(ext.listing):
+            log.warning("[llm] no listing extracted for %s: %s", req.url, ext.error or "empty")
             return ScrapeResponse(result=None)
 
-        raw = result.extracted_content
-        if isinstance(raw, str):
-            parsed = json.loads(raw)
-        else:
-            parsed = raw
-        if isinstance(parsed, list):
-            parsed = parsed[0] if parsed else {}
-        if not isinstance(parsed, dict):
-            log.warning("[llm] unexpected payload shape for %s: %r", req.url, type(parsed))
-            return ScrapeResponse(result=None)
-
-        listing = coerce_listing(req.url, parsed)
+        listing = coerce_listing(req.url, ext.listing)
         with _cache_lock:
             _scrape_cache[cache_key] = listing
         return ScrapeResponse(result=listing)
@@ -1414,6 +1378,23 @@ async def scrape(req: ScrapeRequest):
     except Exception as exc:  # noqa: BLE001 — match firecrawl.ts swallow-and-null behaviour
         log.exception("scrape failed for %s: %s", req.url, exc)
         return ScrapeResponse(result=None)
+
+
+def _log_llm_tokens(platform: str, url: str, model: str, ext) -> None:
+    """Token usage logging, default-off (TOKEN_TRACKING=1). Never breaks scraping."""
+    try:
+        from types import SimpleNamespace
+
+        from token_tracker import is_enabled, log_extraction
+        if is_enabled():
+            usage = SimpleNamespace(
+                prompt_tokens=ext.prompt_tokens,
+                completion_tokens=ext.completion_tokens,
+                total_tokens=ext.prompt_tokens + ext.completion_tokens,
+            )
+            log_extraction(platform=platform, url=url, strategy=SimpleNamespace(total_usage=usage), model=model)
+    except Exception as _exc:  # noqa: BLE001
+        log.debug("token_tracker log_extraction failed: %s", _exc)
 
 
 async def _firecrawl_search_fallback(platform: str, url: str, limit: int):
@@ -1703,6 +1684,7 @@ def _refresh_result_from_extracted(extracted: dict, tier: str) -> RefreshPriceRe
 
 
 @app.post("/refresh-price", response_model=RefreshPriceResponse)
+@tracing.observe("refresh_price")
 async def refresh_price(req: RefreshPriceRequest):
     """Watchlist-refresh-only path: fetch a single listing URL and return
     just price + isSold. Tiered for accuracy:
@@ -1785,46 +1767,19 @@ async def refresh_price(req: RefreshPriceRequest):
         log.info("[refresh-price] llm skipped (stub mode) %s %s", req.platform, url)
         return RefreshPriceResponse(price=None, isSold=False, fetched=False, tier=None)
 
+    if not best_html:
+        log.info("[refresh-price] llm skipped (no html) %s %s", req.platform, url)
+        return RefreshPriceResponse(price=None, isSold=False, fetched=False, tier=None)
+
     try:
-        from crawl4ai.extraction_strategy import LLMExtractionStrategy
-
         provider, api_token = llm
-        try:
-            from crawl4ai import LLMConfig as _LLMConfig
-            llm_config = _LLMConfig(provider=provider, api_token=api_token)
-        except ImportError:
-            llm_config = None
-
-        strategy_kwargs = dict(
-            schema=LISTING_SCHEMA,
-            extraction_type="schema",
-            instruction=get_prompt(req.platform),
-            apply_chunking=False,
-        )
-        strategy_kwargs.update(get_extraction_options(req.platform))
-        if llm_config is not None:
-            strategy_kwargs["llm_config"] = llm_config
-        else:
-            strategy_kwargs["provider"] = provider
-            strategy_kwargs["api_token"] = api_token
-
-        strategy = LLMExtractionStrategy(**strategy_kwargs)
-        llm_result = await _arun_with_retry(
-            url, req.platform, extraction_strategy=strategy, scope_to_target=True
-        )
-        if not llm_result.success or not llm_result.extracted_content:
-            log.info("[refresh-price] llm miss (no content) %s %s", req.platform, url)
+        ext = await extract_listing(best_html, req.platform, model=provider, api_key=api_token)
+        _log_llm_tokens(req.platform, url, provider, ext)
+        if ext.listing is None:
+            log.info("[refresh-price] llm miss (%s) %s %s", ext.error, req.platform, url)
             return RefreshPriceResponse(price=None, isSold=False, fetched=False, tier=None)
 
-        raw = llm_result.extracted_content
-        parsed = json.loads(raw) if isinstance(raw, str) else raw
-        if isinstance(parsed, list):
-            parsed = parsed[0] if parsed else {}
-        if not isinstance(parsed, dict):
-            log.info("[refresh-price] llm miss (bad shape) %s %s", req.platform, url)
-            return RefreshPriceResponse(price=None, isSold=False, fetched=False, tier=None)
-
-        resp = _refresh_result_from_extracted(parsed, "llm")
+        resp = _refresh_result_from_extracted(ext.listing, "llm")
         if resp.fetched:
             log.info("[refresh-price] llm hit %s %s", req.platform, url)
         else:

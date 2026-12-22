@@ -24,6 +24,7 @@ One branch + PR per step, cut from `main` (steps 1–2: `devops/ci-docker`, PRs 
 | 4 | GitHub Actions: main workflow (build images → integration tests on them → push to GHCR, tag = git SHA) | ✅ merged (PR #5). First `main` run green in 10 min; both GHCR packages public. Still **exercise mode** (dummy Supabase values, see "Before real prod") |
 | 5 | "Deploy": pull from GHCR and run locally (stand-in for the dead server) | ✅ merged (PR #6). Deploy + rollback verified locally |
 | 6 | Kubernetes locally (kind/k3d): Deployments, Services, Secrets, Ingress, CronJobs, probes; later Argo CD | ⏭ skipped 2026-12-06 (owner decision): one app + one sidecar on one box is a Compose-sized system. Pick up here only to learn k8s; the step-6 rows under Findings are the starting list |
+| — | Follow-on (2026-12-22, interview sprint): LLM eval gate `.github/workflows/evals.yml`, see `evals/README.md` | ✅ PR #9 (`evals/harness`). First GitHub run green (93.8%, must-pass 5/5, matches local). Secret `EVAL_LLM_API_KEY` (OpenRouter), `LANGFUSE_PUBLIC_KEY`/`LANGFUSE_SECRET_KEY`; variables `EVAL_MODEL`, `LANGFUSE_BASE_URL`. "Evals (golden set)" added to `protect-main` required checks 2026-12-22; skipped (= passing) on PRs that don't touch LLM-facing files |
 
 ## The target pipeline (agreed)
 
