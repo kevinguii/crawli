@@ -1,6 +1,6 @@
 """Run the golden set through the production extraction pipeline.
 
-  python evals/run.py --model openrouter/openai/gpt-4o-mini          # all cases, k=3
+  python evals/run.py --model openrouter/openai/gpt-4o-mini-2024-07-18          # all cases, k=3
   python evals/run.py --model ollama/qwen2.5:3b --concurrency 1
   python evals/run.py --model oracle                                # no LLM: harness self-test
   python evals/run.py --model <m> --only stockx_fr_chicago_lf --k 1 # one case
