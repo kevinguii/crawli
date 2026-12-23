@@ -1,10 +1,10 @@
 {
  "meta": {
-  "run_id": "20261222T235133-c5035b",
-  "timestamp": "2026-12-22T23:52:37+00:00",
-  "git_sha": "1febcda-dirty",
+  "run_id": "20261223T225251-ea3a68",
+  "timestamp": "2026-12-23T22:53:50+00:00",
+  "git_sha": "c74c1cd",
   "tracing": true,
-  "model": "openrouter/openai/gpt-4o-mini",
+  "model": "openrouter/openai/gpt-4o-mini-2024-07-18",
   "oracle": false,
   "k": 3,
   "set": "golden",
@@ -21,7 +21,7 @@
    "vestiaire": "509d8fad",
    "vinted": "99bdf8dc"
   },
-  "wall_time_s": 64.9
+  "wall_time_s": 60.2
  },
  "summary": {
   "accuracy": 1.0,
@@ -36,16 +36,16 @@
    "failed": []
   },
   "latency_s": {
-   "p50": 2.567,
-   "p95": 3.521,
-   "max": 5.734
+   "p50": 2.261,
+   "p95": 3.403,
+   "max": 6.02
   },
   "tokens": {
    "prompt": 245274,
-   "completion": 8618,
-   "mean_per_run": 2645
+   "completion": 9051,
+   "mean_per_run": 2649
   },
-  "cost_usd": 0.029338,
+  "cost_usd": 0.026919,
   "prices_dropped": {
    "only_in_links": 3,
    "not_on_page": 0

@@ -22,7 +22,7 @@ PY=crawl4ai-service/.venv-test/bin/python
 
 $PY -m pytest -q evals/tests                                   # free: graders, gates, label lint
 $PY evals/run.py --model oracle                                # free: whole harness, no LLM
-$PY evals/run.py --model openrouter/openai/gpt-4o-mini         # real run, ~1 min, ~$0.03
+$PY evals/run.py --model openrouter/openai/gpt-4o-mini-2024-07-18         # real run, ~1 min, ~$0.03
 $PY evals/compare.py                                           # gate vs baseline, exit 1 on fail
 $PY evals/run.py --model <m> --only stockx_fr_chicago_lf --k 1 # one case (or a tag name)
 $PY evals/run.py --model <m> --set holdout --out /tmp/ho.json   # held-out set, ~$0.013 (not gated)
@@ -30,6 +30,8 @@ $PY evals/run.py --model <m> --set holdout --out /tmp/ho.json   # held-out set, 
 
 Keys come from the repo-root `.env` (`OPENROUTER_API_KEY`, optional `LANGFUSE_*`).
 `--model` is any litellm model string, so comparing models is one flag.
+Use the dated snapshot, not the bare `gpt-4o-mini` alias: the provider can repoint an alias,
+which would move the baseline without any change on our side.
 `oracle` is not a model: it answers with each case's expected values to test the
 harness itself, and `compare.py` refuses it as a baseline.
 
@@ -135,6 +137,8 @@ cheaper, deterministic, and can't drift or be talked into a wrong answer.
 ### Why these numbers
 
 Measured on `openrouter/openai/gpt-4o-mini`, temperature 0, 2026-12-22.
+Re-run on the pinned snapshot `openrouter/openai/gpt-4o-mini-2024-07-18` on 2026-12-23: 100%, must-pass 5/5,
+0 flaky in 192 case-runs, p95 3.4 s. That is now the baseline and CI's `EVAL_MODEL`.
 
 - **Tolerance 3%.** Run-to-run noise was **zero**: 0 flaky cases in 576 case-runs (6 full
   runs × k=3 × 32 cases), and 0 pass/fail differences between two separate runs of the same
