@@ -26,6 +26,11 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 EVALS_DIR = Path(__file__).resolve().parent
 GOLDEN_PATH = EVALS_DIR / "golden.jsonl"
+# Held-out set: same format, never used to tune prompts or code, never gated
+# (a gate on it would pull it into the tuning loop). Run on purpose, e.g.
+# before and after a change, to check that a golden-set gain generalizes.
+HOLDOUT_PATH = EVALS_DIR / "holdout.jsonl"
+SETS = {"golden": GOLDEN_PATH, "holdout": HOLDOUT_PATH}
 
 # Closed vocabulary: a new tag has to be added here on purpose, so typos
 # ("decoy_price") can't silently create a new one-case tag.

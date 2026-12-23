@@ -655,6 +655,20 @@ def extract_depop_grid(html: str, *, limit: int = 24) -> list[dict]:
     stable across rebuilds; re-verify this docstring's structure dump if
     extraction silently drops to 0 again.
 
+    Markup changed again by 2026-12-22 (the old selectors returned 0 of 24
+    cards on a fully rendered page). Current card, verified on a live page:
+        div[data-product-card='true']                        → card root
+          a[href*='/products/']                              → URL
+          img                                                → imageUrl (first one)
+          [data-product-card-details] p                      → brand, then size
+          [data-product-card-price]
+            span[class*='priceValue']                        → current price (first)
+            span[class*='originalPrice']                     → original price (sale; ignore,
+                                                                carries a hidden "Full price" label)
+    The data-product-card* attributes are the anchor now: unlike the class
+    names they carry no CSS-Module hash. The class-based selectors stay as a
+    fallback for the previous markup.
+
     Title: Depop search cards genuinely have no title field, img alt is
     empty, anchor aria-label is empty, no title <p>. We synthesise from the
     URL slug (see _depop_title_from_slug). The brand text is also captured
@@ -667,9 +681,9 @@ def extract_depop_grid(html: str, *, limit: int = 24) -> list[dict]:
         return []
     soup = BeautifulSoup(html, "lxml")
 
-    cards = soup.select("div[class*='productCardRoot']")
+    cards = soup.select("[data-product-card='true']") or soup.select("div[class*='productCardRoot']")
     if not cards:
-        log.warning("[depop-grid] no productCardRoot cards found, page may not have rendered")
+        log.warning("[depop-grid] no product cards found, page may not have rendered")
         return []
 
     results: list[dict] = []
@@ -682,8 +696,13 @@ def extract_depop_grid(html: str, *, limit: int = 24) -> list[dict]:
             continue
         url = urljoin(DEPOP_BASE, href)
 
-        # Price: prefer Discounted (current) over Price (no-sale); skip Full price.
-        price_el = (
+        # Price: current markup's first non-original priceValue; legacy markup
+        # prefers Discounted (current) over Price (no-sale). Never Full price.
+        price_el = next(
+            (el for el in card.select("[data-product-card-price] [class*='priceValue']")
+             if "originalPrice" not in " ".join(el.get("class", []))),
+            None,
+        ) or (
             card.select_one("p[aria-description='Discounted price']")
             or card.select_one("p[aria-description='Price']")
         )
@@ -696,11 +715,11 @@ def extract_depop_grid(html: str, *, limit: int = 24) -> list[dict]:
                 except ValueError:
                     price = None
 
+        details = [p.get_text(strip=True) for p in card.select("[data-product-card-details] p")]
         brand_el = card.select_one("p[class*='brandName']")
-        brand = brand_el.get_text(strip=True) if brand_el else None
-
         size_el = card.select_one("p[class*='sizeAttributeText']")
-        size = size_el.get_text(strip=True) if size_el else None
+        brand = brand_el.get_text(strip=True) if brand_el else (details[0] if details else None)
+        size = size_el.get_text(strip=True) if size_el else (details[1] if len(details) > 1 else None)
 
         img_el = card.select_one("img[class*='_mainImage']") or card.find("img")
         image = img_el.get("src") if img_el else None

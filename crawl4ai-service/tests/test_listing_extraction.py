@@ -88,6 +88,68 @@ def test_clean_truncates_long_pages():
     assert page.raw_chars > le.MAX_CLEAN_CHARS
 
 
+def test_clean_windows_long_pages_at_the_listing_title():
+    # 5000 recommendation lines BEFORE the listing: the old top-of-page cut lost the price.
+    filler = "".join(f"<p>Other item {i} $9{i % 10}</p>" for i in range(5000))
+    html = (f"<html><head><title>Rick Owens Turbodrk High | Grailed</title></head><body><main>{filler}"
+            "<div><p>Rick Owens Turbodrk High</p><p>$258</p></div></main></body></html>")
+    page = le.clean(html, "grailed")
+
+    assert page.truncated and page.window_start > 0
+    assert len(page.text) <= le.MAX_CLEAN_CHARS
+    assert page.text.startswith("Page title: Rick Owens Turbodrk High")
+    assert "$258" in page.text
+
+
+def test_clean_window_falls_back_to_top_when_title_not_found():
+    html = "<html><body><main>" + ("<p>filler text line</p>" * 5000) + "</main></body></html>"
+    assert le.clean(html, "ebay").window_start == 0
+
+
+# ── check_price ──────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("token, value", [
+    ("1,280", 1280.0), ("1.280,50", 1280.5), ("94,00", 94.0), ("16.45", 16.45), ("1 280", 1280.0), ("189", 189.0),
+])
+def test_parse_amount(token, value):
+    assert le.parse_amount(token) == value
+
+
+RELATED_HTML = """<html><body><main>
+  <h1>Lynyrd Skynyrd tee</h1><p>Size M</p><p class="likes">12</p>
+  <section>More from this seller
+    <a href="/products/other-1/"><p>Nike</p><p>$8.05</p></a>
+    <a href="/products/other-2/"><span>$</span><span>30.00</span></a>
+  </section>
+  <p>Price: <span>$</span><span>45</span></p>
+</main></body></html>"""
+
+
+@pytest.mark.parametrize("price, verdict, kept", [
+    (45, "grounded", 45),             # own price, split across spans, outside any link
+    (8.05, "only_in_links", None),    # a related listing's price (inside a link to it)
+    (30, "only_in_links", None),      # split price inside a link
+    (12, "not_on_page", None),        # a bare number (like count), never shown as a price
+    (99, "not_on_page", None),        # invented
+    (None, None, None),               # nothing to check
+])
+def test_check_price(price, verdict, kept):
+    listing, got = le.check_price({"title": "t", "price": price}, le.clean(RELATED_HTML, "depop"))
+    assert (got, listing["price"]) == (verdict, kept)
+
+
+def test_extract_listing_drops_a_borrowed_price(mocker):
+    reply = json.dumps({"title": "Lynyrd Skynyrd tee", "price": 8.05, "currency": "USD", "isSold": False})
+    mocker.patch.dict(sys.modules, {"litellm": fake_litellm(reply)})
+
+    res = run(le.extract_listing(RELATED_HTML, "depop", model="m", api_key="k"))
+
+    assert res.schema_valid and res.listing["price"] is None
+    assert (res.price_check, res.dropped_price) == ("only_in_links", 8.05)
+    assert res.listing["title"] == "Lynyrd Skynyrd tee"  # the rest of the listing is kept
+
+
 # ── parse_listing ────────────────────────────────────────────────────────────
 
 
@@ -134,7 +196,7 @@ def test_extract_listing_happy_path(mocker):
     res = run(le.extract_listing(LISTING_HTML, "depop", model="gemini/x", api_key="k"))
 
     assert res.schema_valid and res.first_attempt_valid and res.attempts == 1
-    assert res.listing["price"] == 85.0
+    assert res.listing["price"] == 85.0 and res.price_check == "grounded"
     assert (res.prompt_tokens, res.completion_tokens) == (100, 20)
     assert res.prompt_version == le.prompt_version("depop")
     sent = fake.acompletion.await_args.kwargs

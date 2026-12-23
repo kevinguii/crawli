@@ -1,10 +1,11 @@
 # Extraction evals
 
 Offline eval and merge gate for Crawli's Tier 2 LLM extraction
-(`crawl4ai-service/listing_extraction.py`: clean → prompt → LLM → parse/validate).
+(`crawl4ai-service/listing_extraction.py`: clean → prompt → LLM → parse/validate → check_price).
 It replays 32 saved listing pages through the **production code**, grades the
 output with deterministic code (no LLM judge), compares the result to a
-committed baseline, and blocks the PR if anything regresses.
+committed baseline, and blocks the PR if anything regresses. A separate
+15-page **held-out set** is never tuned on and never gated (see below).
 
 ```
 golden.jsonl ─► run.py (k=3 per case) ─► results.json ─► compare.py vs baseline.json ─► pass / fail
@@ -24,6 +25,7 @@ $PY evals/run.py --model oracle                                # free: whole har
 $PY evals/run.py --model openrouter/openai/gpt-4o-mini         # real run, ~1 min, ~$0.03
 $PY evals/compare.py                                           # gate vs baseline, exit 1 on fail
 $PY evals/run.py --model <m> --only stockx_fr_chicago_lf --k 1 # one case (or a tag name)
+$PY evals/run.py --model <m> --set holdout --out /tmp/ho.json   # held-out set, ~$0.013 (not gated)
 ```
 
 Keys come from the repo-root `.env` (`OPENROUTER_API_KEY`, optional `LANGFUSE_*`).
@@ -36,7 +38,8 @@ harness itself, and `compare.py` refuses it as a baseline.
 | File | What it is |
 |---|---|
 | `golden.jsonl` | 32 cases: id, platform, fixture, `source` (real/mutated), tags, `must_pass`, `expected` |
-| `fixtures/*.html.gz` | Captured pages (scripts/styles stripped, seller names redacted). `capture.py` made them, `mutate.py` derives the 4 mutated ones |
+| `holdout.jsonl` | 15 held-out cases, same format, `must_pass` always false |
+| `fixtures/*.html.gz`, `fixtures/holdout/` | Captured pages (scripts/styles stripped, usernames and seller display names redacted). `capture.py` made them, `mutate.py` derives the 4 mutated ones |
 | `golden.py` | Case schema (pydantic) and the closed tag vocabulary |
 | `graders.py` | Field graders |
 | `run.py` | Runner: k runs per case, aggregates, tags traces, writes `results.json` |
@@ -73,6 +76,34 @@ price), `posh_sold_coach_teri` (sold detection), `blocked_thredup` (no invented 
 block page), `depop_dunk_panda`, `grailed_converse_turbodrk` (current price, not the pre-drop one).
 They are gated separately from the average because one critical miss is worth less than a
 point of accuracy: it would hide inside the tolerance.
+
+## Held-out set
+
+`holdout.jsonl`: 15 listing pages captured on 2026-12-22 (Depop, Grailed, Poshmark, Mercari,
+StockX FR/DE; 3 each), different items from the golden set, labeled from the visible page
+**before** any model output was seen. The same label lint runs on it.
+
+Why it exists: every prompt fix was tuned on the 32 golden cases, so the golden score is
+optimistic by construction. The held-out set answers "does the gain generalize?".
+
+Rules that keep it honest:
+- **Never gated, never baselined.** `compare.py` refuses a held-out run both as a gate input
+  and as a baseline. A gate on it would make people tune against it, and then it's a second
+  golden set.
+- **Never fix a failure found only on it.** Note it; fix it only once a golden case (or a
+  new held-out page) shows the same failure. Otherwise its score stops meaning anything.
+- Run it before and after a change you expect to generalize, and record both numbers here.
+
+| Run (gpt-4o-mini, k=3) | Golden | Held-out |
+|---|---|---|
+| Pipeline on `main` (prompt fixes 1–3) | 93.8% | **93.3%** |
+| + `check_price` + title-anchored window | 100.0% | 93.3% (0 prices dropped) |
+
+Reading: 93.3% on unseen pages vs 93.8% on the tuning set, so the prompt fixes generalized.
+`check_price` dropped no correct price on unseen pages (no false positives), but none of the 15
+pages had a borrowed-price trap, so the held-out set can't show it *helps* there: the golden
+100% is still optimistic for those two fixes. The one held-out failure is a new instance of
+failure mode 3 (row 5 below), deliberately left unfixed.
 
 ## Graders (why no LLM judge)
 
@@ -166,12 +197,15 @@ decided per call (the sidecar loads `.env` after its imports). Production traces
 `environment=eval`, `session_id=run_id`, tags `eval`, `run:<id>`, `case:<id>`, `model:<m>`,
 metadata `run_id, case_id, git_sha, prompt_version, replicate`, version = prompt hash, and get
 an `eval_pass` score. `results.json` stores each run's `trace_id` and `trace_url`.
-Raw HTML is never sent (too large); the cleaned text the model reads is.
+Raw HTML is never sent (too large); the cleaned text the model reads is. A `check_price` span
+records the price verdict; `results.json` stores it per run (`price_check`, `dropped_price`) and
+the summary counts drops (`prices_dropped`).
 
 ## Failure modes found (build + first runs)
 
 Baseline before fixes: 81.2% accuracy, must-pass 4/5, first-try schema validity 89.6%,
-p95 6.3 s. After: **93.8%**, 5/5, 100%, 3.0 s. Each fix was one rerun of the full set.
+p95 6.3 s. After prompt fixes 1–3: 93.8%, 5/5, 100%, 3.0 s. After the code fixes in row 4:
+**100%** (held-out: 93.3%). Each fix was one rerun of the full set.
 
 | # | Category | Example case | Root cause (found via trace) | Fix | Before → after |
 |---|---|---|---|---|---|
@@ -179,24 +213,33 @@ p95 6.3 s. After: **93.8%**, 5/5, 100%, 3.0 s. Each fix was one rerun of the ful
 | 1b | **Fix side effect** | `stockx_fr_chicago_lf` (must-pass) | The template said `isSold: <true/false or null>`, so pages with no sold/available text got `null` | `isSold` never null: false unless the page says sold | accuracy 78.1% → 81.2%, StockX 0% → 100% |
 | 2 | **Rule over-applied to the page layout** | `posh_sold_coach_teri` (must-pass) | On Poshmark sold pages the item's own card comes right after "Other Bags you may like"; the model obeyed "never related items" and returned `price: null` | Poshmark rule: a sold listing still has a price; the first card after the sold banner is the item | `sold` tag 33% → 100%, must-pass 4/5 → 5/5, accuracy 81.2% → 87.5% |
 | 3 | **Value from the wrong source** | `grailed_performa_shirt`, `grailed_kapital_westerner` | Took "Limited Time Only · Offer · $262" over the $292 listing price; took "size 42" from the title over the size field (M) | Rules: asking price only (no offer/shipping/fee/other-item prices); size from the size field, not the title | `decoys_before_price` 78.6% → 92.9%, accuracy 87.5% → 93.8% |
-| 4 | **Known, unfixed** | `depop_skynyrd_tee__no_price`, `grailed_converse_turbodrk__long` | (a) With its own price removed, the model still borrows a related item's ($8.05/$12) despite an explicit rule. (b) Truncation at 40k chars cuts the price | Not fixed: (a) needs a code check that the price sits next to the item's own title, or a stronger model; (b) needs better scoping, not a cap tuned to one synthetic page | 0% → 0% (both in the baseline as failing) |
+| 4a | **Prompt rule ignored: borrowed price** | `depop_skynyrd_tee__no_price` | With its own price removed, the model still returned a related item's ($8.05 / $12) despite an explicit rule. Prompting harder wasn't going to fix it | Code check after the model (`check_price`): keep a price only if the page shows it with a currency marker **outside a link**; related-item cards are links to other listings. Measured first: 27/27 labeled prices grounded, both decoys not. A distance-to-title rule was measured and rejected (own prices up to ~3.7k chars from the title, a decoy 106 chars away) | 0% → 100%; 0 correct prices dropped on golden or held-out |
+| 4b | **Price cut off on a long page** | `grailed_converse_turbodrk__long` | 4,000 recommendation cards ahead of the listing pushed its price past the 40k-char cut | Window starts 1k chars before the listing's title (`<h1>`, else the page `<title>`), not at the page top. Only pages over the cap change: the other 31 get byte-identical input | 0% → 100% |
+| 5 | **Value from the wrong source (again)** | `ho_grailed_arcteryx_softshell` (held-out) | Condition taken from the seller description ("good used") over the condition field ("Gently Used"): row 3's failure on a field row 3's rule doesn't cover | **Deliberately unfixed**: found only on the held-out set (see "Held-out set") | 0% (held-out) |
 
 Lesson from 1 → 1b: two cases also flipped on and off between unrelated prompt edits
 (`posh_sold_coach_teri`, `grailed_performa_shirt`), though never between replicates. Prompt
 sensitivity is much larger than sampling noise here, which is why every prompt edit runs the gate.
 
-Found outside the LLM (not in the score, logged for follow-up):
-- **StockX Tier 1 turns a Cloudflare page into a listing** titled `stockx.com` with no price
-  (`structured_extractors.extract_stockx`), which `/scrape` would cache. Case `blocked_stockx` documents it.
-- **Mercari: the two tiers disagree on price.** Tier 1 reads `__NEXT_DATA__` ($395, seller price);
-  the page shows $409.68 including the buyer-protection fee, which is what Tier 2 reads.
-- **Depop and Mercari search-grid extractors parse 0 cards** although the listing links are in the
-  page (selector drift, like the Grailed/Vinted cases in `docs/core/PITFALLS.md`).
+Found outside the LLM (not in the score), all fixed 2026-12-22 with unit tests:
+- **StockX Tier 1 turned a Cloudflare page into a listing** titled `stockx.com`, which `/scrape`
+  would cache. Now: no Ask and no `og:image` means not a product page, so it returns None and the
+  LLM tier handles it (it returns all-null on block pages, case `blocked_stockx`).
+- **Mercari tiers disagreed on price.** Tier 1 read `__NEXT_DATA__.price` (seller amount); the page
+  and the search card show `allInPrice` (+ buyer-protection fee), 3 of 3 live items. A watchlist
+  refresh through Tier 1 read as a price drop that never happened. Tier 1 now reads `allInPrice`.
+- **Depop search grid parsed 0 of 24 cards**: markup rotated to `data-product-card*`
+  attributes (now the anchor, with the old class selectors as fallback). **Mercari's grid was not
+  broken**: one capture got Mercari's own "0 results" page; 3 reruns returned 28 cards.
+- **Fixture redaction missed usernames** in relative profile links (`/<user>/`), review authors,
+  `@handles` in text and Mercari seller display names: 24 distinct names in 10 golden fixtures already
+  on `main`. `capture.minimize` now catches all four (tested); every fixture was re-redacted.
 
 ## Shortcuts and limits
 
-- **Prompt fixes were tuned on the same 32 cases they are scored on** (no held-out split), so
-  93.8% is optimistic. Labels were written before any model output was seen.
+- **Fixes were tuned on the same 32 cases they are scored on**, so the golden 100% is optimistic;
+  the held-out set (93.3%) is the honest number. It is small (15 pages, n≈3 per platform).
+  Labels were written before any model output was seen, on both sets.
 - Platform coverage is uneven: StockX US, Vinted, Vestiaire and eBay blocked our IP or
   fingerprint, so they appear only as block pages (StockX via its FR/DE pages). We did not
   use stealth tooling to get around bot checks.
