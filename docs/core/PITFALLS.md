@@ -462,6 +462,12 @@ Before assuming a bad title/snippet caused 0 clicks despite decent position, run
 **Tier 2 prompt edits must go through the eval gate (`evals/`), found 2026-12-22**
 Prompt sensitivity is much larger than sampling noise on gpt-4o-mini: 0 flaky cases in 576 eval runs at temperature 0, yet unrelated one-line prompt edits flipped `posh_sold_coach_teri` and `grailed_performa_shirt` on and off. Two concrete traps: (1) pasting a JSON *schema* (`{"price": {"type": "number", "description": ...}}`) into the prompt makes the model echo that shape in ~10% of replies; give an output template instead. (2) Writing a field as `<boolean or null>` makes the model return null whenever the page is silent (StockX `isSold`). Run `python evals/run.py --model openrouter/openai/gpt-4o-mini && python evals/compare.py` before merging any change to `listing_extraction.py` or `extractors.py` prompts.
 
+**A rule the model keeps ignoring needs a code check, not a louder prompt (found 2026-12-22)**
+gpt-4o-mini kept returning a related item's price on a page with no own price, despite an explicit "never take a price from another item" rule. Fixed in code: `listing_extraction.check_price` keeps a price only if the page shows it with a currency marker outside a link. Measure a rule like this on every labeled price before adopting it: the first idea (distance from the title) would have dropped correct Mercari/StockX prices. Also: **never fix a failure found only on `evals/holdout.jsonl`**, or the held-out score stops meaning anything.
+
+**Fixture redaction must catch relative profile links and display names**
+`evals/capture.py minimize` only matched absolute profile URLs, so Depop `/<user>/` links, review authors, `@handles` in text and Mercari seller display names stayed in public fixtures (fixed 2026-12-22). `redact-all` re-serializes HTML, which repairs the deliberately broken `__truncated` fixtures: it skips mutated fixtures, so run `python evals/mutate.py` after it.
+
 **`main.py` loads the repo-root `.env` at import, so tests see real keys**
 Anything that reads env vars at call time (litellm keys, `tracing.py`'s Langfuse keys) is live during `pytest` unless a fixture removes it. `crawl4ai-service/tests/conftest.py` strips `LANGFUSE_*` for every test; do the same for any new key-driven side effect.
 

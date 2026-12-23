@@ -377,11 +377,17 @@ _scheduled_render(platform, url):
   │ listing_extraction.py (our code, not crawl4ai's │
   │ LLMExtractionStrategy since 2026-12-21):         │
   │ clean → prompt → litellm (JSON mode) → pydantic  │
+  │   → check_price                                  │
   │ Scopes text to target_elements, falls back to    │
-  │ <body>; drops scripts; truncates at 40k chars    │
+  │ <body>; drops scripts; pages over 40k chars are  │
+  │ windowed from just before the listing's title    │
   │ Strict schema + one repair retry on invalid JSON │
+  │ check_price: model's price kept only if the page │
+  │ shows it with a currency marker outside a link   │
+  │ (related cards are links), else set to null      │
   │ Reuses Tier 1's render (no second page load)     │
-  │ Graded offline by evals/ (golden set, CI gate)   │
+  │ Graded offline by evals/ (golden set + CI gate;  │
+  │ held-out set, never gated)                       │
   │ Platform-specific prompts:                       │
   │   stockx:   "Lowest Ask, not Last Sale"          │
   │   grailed:  "detect sold badge"                  │

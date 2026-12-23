@@ -15,6 +15,10 @@ Design notes:
     shows the model its own error. Production then coerces leniently on top.
   - The call is bounded by asyncio.wait_for, not litellm's timeout= (which is
     not a hard ceiling, see docs/core/PITFALLS.md "LLM / sidecar").
+  - The model extracts, code verifies: a price must appear on the page, with a
+    currency marker, outside any link (related-item cards are links to other
+    listings). Otherwise it is dropped to null (check_price). A missing price
+    costs one listing; a wrong one misleads a buyer.
 """
 from __future__ import annotations
 
@@ -36,9 +40,12 @@ from extractors import LISTING_SCHEMA, get_crawler_options, get_prompt
 log = logging.getLogger("crawl4ai-sidecar")
 
 # Cap on cleaned page text sent to the model (~10k tokens). Long pages (eBay)
-# are truncated rather than chunked: the listing's own price/title sit near the
-# top of the scoped content, and one call is cheaper and easier to grade.
+# are windowed rather than chunked: one call is cheaper and easier to grade.
+# The window starts just before the listing's own title (its <h1>, else the
+# page <title>), not at the top of the page: a long run of recommendations
+# ahead of the listing used to push its price past the cut (evals failure mode 4b).
 MAX_CLEAN_CHARS = 40_000
+WINDOW_LEAD_CHARS = 1_000   # text kept before the title (breadcrumbs, brand line)
 MAX_IMAGES = 5          # image URLs kept in the cleaned text (for imageUrl)
 LLM_TIMEOUT_S = 30.0
 MAX_ATTEMPTS = 2        # first try + one repair/transient retry
@@ -97,6 +104,10 @@ class CleanedPage:
     scope: str            # the target_elements selector used, or "body" when none matched
     truncated: bool
     raw_chars: int
+    window_start: int = 0  # offset of the kept window in the full text (long pages only)
+    # Price amounts written with a currency marker on the page, and whether any
+    # occurrence sits outside a link: {amount: True if seen outside a link}.
+    price_mentions: dict[float, bool] = field(default_factory=dict)
 
 
 @dataclass
@@ -116,6 +127,10 @@ class ExtractionResult:
     clean: Optional[CleanedPage] = None
     retry_reasons: list[str] = field(default_factory=list)
     trace_id: Optional[str] = None   # set by callers that trace (evals/run.py)
+    # check_price verdict on the model's price: "grounded", "only_in_links"
+    # (another listing's price), "not_on_page" (invented), or None (no price).
+    price_check: Optional[str] = None
+    dropped_price: Optional[float] = None  # the model's price when check_price nulled it
 
 
 # ── Step 1: clean ────────────────────────────────────────────────────────────
@@ -136,6 +151,7 @@ def clean(html: str, platform: str) -> CleanedPage:
     page_title = soup.title.get_text(strip=True) if soup.title else ""
     for tag in soup(_DROP_TAGS):  # also drops JSON-LD: Tier 1 already read it
         tag.decompose()
+    mentions = _price_mentions(soup)
 
     root, scope = None, "body"
     for selector in get_crawler_options(platform).get("target_elements", []):
@@ -148,6 +164,10 @@ def clean(html: str, platform: str) -> CleanedPage:
             break
     if root is None:
         root = soup.body or soup
+    h1 = root.find("h1") or soup.find("h1")
+    anchor = " ".join(h1.get_text(" ").split()) if h1 else ""
+    if len(anchor) < 8:  # no usable <h1> (Grailed has none): page <title> minus " | Site"
+        anchor = re.split(r"\s[|–-]\s", page_title)[0].strip()
 
     # Keep a few image URLs inline, where they sit in the page.
     for i, img in enumerate(root.find_all("img")):
@@ -160,17 +180,80 @@ def clean(html: str, platform: str) -> CleanedPage:
     text = root.get_text("\n")
     text = "\n".join(line.strip() for line in text.splitlines())
     text = _BLANK_RUNS.sub("\n", text).strip()
-    if page_title:
-        text = f"Page title: {page_title}\n{text}"
-    raw_chars = len(text)
+    header = f"Page title: {page_title}\n" if page_title else ""
+    raw_chars = len(header) + len(text)
     truncated = raw_chars > MAX_CLEAN_CHARS
-    page = CleanedPage(text=text[:MAX_CLEAN_CHARS], scope=scope, truncated=truncated, raw_chars=raw_chars)
+    start = _window_start(text, anchor, MAX_CLEAN_CHARS - len(header)) if truncated else 0
+    page = CleanedPage(text=(header + text[start:])[:MAX_CLEAN_CHARS], scope=scope, truncated=truncated,
+                       raw_chars=raw_chars, window_start=start, price_mentions=mentions)
     tracing.update_span(
         input={"platform": platform, "html_chars": len(html or "")},
-        output={"scope": scope, "chars": raw_chars, "truncated": truncated, "preview": page.text[:1500]},
+        output={"scope": scope, "chars": raw_chars, "truncated": truncated, "window_start": start,
+                "preview": page.text[:1500]},
         level="WARNING" if truncated or scope == "body" else None,
     )
     return page
+
+
+def _window_start(text: str, anchor: str, budget: int) -> int:
+    """Where a too-long page's kept window starts: WINDOW_LEAD_CHARS before the
+    listing's title, so the title and the details after it (price, size,
+    condition) fit. Falls back to the top when the title isn't found."""
+    if len(anchor) < 8:
+        return 0
+    pos = text.lower().find(anchor[:60].lower())
+    if pos < 0:
+        return 0
+    return max(0, min(pos - WINDOW_LEAD_CHARS, len(text) - budget))
+
+
+# Amount next to a currency marker: "$1,280", "189 $US", "€94,00", "USD 12".
+_CURRENCY = r"(?:US\$|\$US|C\$|A\$|[$€£¥]|USD|EUR|GBP|CAD|AUD|JPY|CHF)"
+_AMOUNT = r"\d{1,3}(?:[,.\u00a0\u202f ]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?"
+_PRICE_TEXT = re.compile(rf"{_CURRENCY}\s?({_AMOUNT})(?!\d)|(?<![\d.,])({_AMOUNT})\s?{_CURRENCY}")
+_HAS_DIGIT = re.compile(r"\d")
+
+
+def parse_amount(token: str) -> Optional[float]:
+    """'1,280' / '1.280,50' / '189' / '94,00' -> float. A lone separator followed
+    by exactly 3 digits is a thousands separator, otherwise a decimal point."""
+    t = re.sub(r"[\s\u00a0\u202f]", "", token)
+    if "," in t and "." in t:
+        dec = "," if t.rfind(",") > t.rfind(".") else "."
+        t = t.replace("." if dec == "," else ",", "").replace(dec, ".")
+    elif "," in t or "." in t:
+        sep = "," if "," in t else "."
+        parts = t.split(sep)
+        t = t.replace(sep, "") if len(parts[-1]) == 3 else "".join(parts[:-1]) + "." + parts[-1]
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+def _price_mentions(soup) -> dict[float, bool]:
+    """Every currency amount on the page -> True if any occurrence is outside a
+    link. Prices are often split across tags (<span>$</span><span>258</span>),
+    so each number is matched in its own element's text, widening to at most 2
+    parents while that text stays short (one price chip, not a whole card)."""
+    found: dict[float, bool] = {}
+    for s in soup.find_all(string=_HAS_DIGIT):
+        el = s.parent
+        for _ in range(3):
+            if el is None:
+                break
+            txt = " ".join(el.get_text(" ").split())
+            if len(txt) > 60:
+                break
+            amounts = [parse_amount(m.group(1) or m.group(2)) for m in _PRICE_TEXT.finditer(txt)]
+            amounts = [a for a in amounts if a is not None]
+            if amounts:
+                outside = el.name != "a" and el.find_parent("a", href=True) is None
+                for a in amounts:
+                    found[round(a, 2)] = found.get(round(a, 2), False) or outside
+                break
+            el = el.parent
+    return found
 
 
 # ── Step 2: build the prompt ─────────────────────────────────────────────────
@@ -276,6 +359,34 @@ def _parse_listing(content) -> tuple[Optional[dict], Optional[str]]:
     return out, None
 
 
+# ── Step 5: verify the price against the page ────────────────────────────────
+
+
+@tracing.observe("check_price", capture_input=False, capture_output=False)
+def check_price(listing: dict, page: CleanedPage) -> tuple[dict, Optional[str]]:
+    """Keep the model's price only if the page shows it, with a currency marker,
+    somewhere outside a link. Returns (listing, verdict); the listing's price is
+    set to None unless the verdict is "grounded".
+
+    Why outside a link: related / "more from this seller" cards are links to
+    other listings, so a price seen only inside links belongs to another item
+    (eval case depop_skynyrd_tee__no_price). Measured on the golden set before
+    adopting it: all 27 labeled prices are grounded; both decoy prices the model
+    borrowed are not. Distance to the title was tried first and rejected: own
+    prices sat up to ~3.7k chars from the title, a decoy 106 chars away.
+    """
+    price = listing.get("price")
+    if price is None:
+        return listing, None
+    seen = page.price_mentions.get(round(float(price), 2))
+    verdict = "grounded" if seen else ("only_in_links" if seen is False else "not_on_page")
+    if verdict != "grounded":
+        listing = {**listing, "price": None}
+    tracing.update_span(input={"price": price}, output={"verdict": verdict},
+                        level="WARNING" if verdict != "grounded" else None)
+    return listing, verdict
+
+
 def is_empty_listing(listing: Optional[dict]) -> bool:
     """True when the model found no listing (blocked/error page): no title, no price."""
     return not listing or (listing.get("title") is None and listing.get("price") is None)
@@ -301,6 +412,7 @@ async def extract_listing(html: str, platform: str, *, model: str, api_key: Opti
                "prompt_version": result.prompt_version},
         output={"listing": result.listing, "schema_valid": result.schema_valid, "error": result.error},
         metadata={"attempts": result.attempts, "retry_reasons": result.retry_reasons,
+                  "price_check": result.price_check, "dropped_price": result.dropped_price,
                   "first_attempt_valid": result.first_attempt_valid,
                   "prompt_tokens": result.prompt_tokens, "completion_tokens": result.completion_tokens,
                   "cost_usd": result.cost_usd, "latency_s": round(result.latency_s, 3)},
@@ -343,7 +455,12 @@ async def _extract_listing(html: str, platform: str, *, model: str, api_key: Opt
 
         listing, error = parse_listing(reply["content"])
         if listing is not None:
-            result.listing, result.schema_valid, result.error = listing, True, None
+            checked, result.price_check = check_price(listing, page)
+            if checked["price"] != listing["price"]:
+                result.dropped_price = listing["price"]
+                log.warning("[llm-extract] %s: dropped price %s (%s)", platform, listing["price"],
+                            result.price_check)
+            result.listing, result.schema_valid, result.error = checked, True, None
             result.first_attempt_valid = attempt == 1
             break
         # Repair retry: show the model its invalid reply and the validation error.
