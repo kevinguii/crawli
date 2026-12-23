@@ -147,6 +147,9 @@ Fixed 2026-07-25 for the luxury set: `filterAuthentic()` in `app/api/compare/ref
 
 ## Recent changes
 
+**2026-12-23: Fixture history cleaned; eval model pinned**
+The last 5 commits on `main` were rewritten so old eval fixtures are redacted too; hashes before `b608c9b` are unchanged, and older clones must re-clone or reset. The eval model is now the dated snapshot `gpt-4o-mini-2024-07-18` instead of the alias, so the provider can't silently move the baseline.
+
 **2026-12-22: Held-out eval set, price check, long-page window, three Tier 1/grid fixes (branch `evals/holdout-grounding`)**
 `evals/holdout.jsonl` (15 never-tuned pages, never gated) scores 93.3% vs golden 93.8%, so the prompt fixes generalized. `check_price` drops a model price the page doesn't show outside a link, and long pages are windowed at the listing title: golden 93.8% → 100%. Also fixed StockX block page parsed as a listing, Mercari Tier 1 price (`allInPrice`), Depop search grid (0 → 24 cards), and usernames left in fixtures. Details: [`evals/README.md`](evals/README.md).
 
@@ -159,12 +162,6 @@ Tier 2 extraction now runs through our own `crawl4ai-service/listing_extraction.
 
 **2026-12-06: DevOps program closed after step 5; Kubernetes skipped**
 Owner decision: a single app + sidecar doesn't need k8s. The repo now has PR checks, GHCR images per SHA, and `scripts/deploy.sh <sha>` (deploy + rollback). Quickest way to run the archived app: `scripts/deploy.sh $(git rev-parse origin/main)` with a `.env`. See `docs/DEVOPS_PLAN.md`.
-
-
-**2026-12-06: Step 5: deploy from GHCR to the Mac (branch `devops/deploy-local`)**
-`docker-compose.deploy.yml` runs the CI-pushed images (`image:` a SHA tag, no `build:`); `scripts/deploy.sh <sha>` pulls, `up -d --wait`, smoke-tests, records the good SHA in `.deploy/current_sha` and rolls back to it on failure. Verified: real deploy healthy, bad tag rolled back. Details in `docs/DEVOPS_PLAN.md`.
-
-
 
 ## Environment setup
 

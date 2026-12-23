@@ -8,6 +8,9 @@ specific change. Current state, open issues, and the newest five sessions are in
 
 ---
 
+**2026-12-06: Step 5: deploy from GHCR to the Mac (branch `devops/deploy-local`)**
+`docker-compose.deploy.yml` runs the CI-pushed images (`image:` a SHA tag, no `build:`); `scripts/deploy.sh <sha>` pulls, `up -d --wait`, smoke-tests, records the good SHA in `.deploy/current_sha` and rolls back to it on failure. Verified: real deploy healthy, bad tag rolled back. Details in `docs/DEVOPS_PLAN.md`.
+
 **2026-12-05: Step 4: image workflow `.github/workflows/images.yml` (branch `devops/ci-images`)**
 PRs build both images on native amd64 + arm64 runners (no push). Pushes to `main` also run `docker compose up` + `scripts/docker-smoke-test.sh`, push per-arch tags to GHCR, then join them into multi-arch `:<sha>` and `:latest` (`ghcr.io/kevinguii/crawli-{web,sidecar}`). Runs in exercise mode with dummy Supabase values (no secrets set); the checklist for real use is in DEVOPS_PLAN "Before real prod". Details: [`docs/DEVOPS_PLAN.md`](DEVOPS_PLAN.md).
 
