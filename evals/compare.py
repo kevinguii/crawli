@@ -65,6 +65,8 @@ def evaluate(baseline: dict, current: dict, gates: dict, *, allow_oracle: bool =
         invalid.append(f"{s['api_errors']}/{s['runs']} runs hit API errors (key, quota or outage), not a model result")
     if current["meta"].get("oracle") and not allow_oracle:
         invalid.append("oracle run: no model was called")
+    if current["meta"].get("set", "golden") != "golden":
+        invalid.append(f"{current['meta']['set']} run: only the golden set is gated")
     check("valid_run", not invalid, "; ".join(invalid) or "all runs reached the model")
 
     check("schema_validity", s["schema_validity"] >= g["min_schema_validity"],
@@ -157,6 +159,11 @@ def main(argv=None) -> int:
         problems = []
         if current["meta"].get("oracle"):
             problems.append("it is an oracle run")
+        if current["meta"].get("set", "golden") != "golden":
+            # Never even with --allow-oracle: a held-out run in the baseline
+            # puts the held-out set into the tuning loop.
+            print(f"refusing to baseline a {current['meta']['set']} run", file=sys.stderr)
+            return 1
         if s["api_errors"]:
             problems.append(f"{s['api_errors']} runs had API errors")
         if s["must_pass"]["failed"]:

@@ -147,7 +147,10 @@ Fixed 2026-07-25 for the luxury set: `filterAuthentic()` in `app/api/compare/ref
 
 ## Recent changes
 
-**2026-12-22: LLM eval harness + merge gate + Langfuse tracing (branch `evals/harness`, uncommitted)**
+**2026-12-22: Held-out eval set, price check, long-page window, three Tier 1/grid fixes (branch `evals/holdout-grounding`)**
+`evals/holdout.jsonl` (15 never-tuned pages, never gated) scores 93.3% vs golden 93.8%, so the prompt fixes generalized. `check_price` drops a model price the page doesn't show outside a link, and long pages are windowed at the listing title: golden 93.8% → 100%. Also fixed StockX block page parsed as a listing, Mercari Tier 1 price (`allInPrice`), Depop search grid (0 → 24 cards), and usernames left in fixtures. Details: [`evals/README.md`](evals/README.md).
+
+**2026-12-22: LLM eval harness + merge gate + Langfuse tracing (PR #9, merged)**
 Tier 2 extraction now runs through our own `crawl4ai-service/listing_extraction.py` (replacing crawl4ai's `LLMExtractionStrategy`), traced via `tracing.py` (no-op without `LANGFUSE_*` keys). `evals/` replays 32 captured pages k=3 through it on `openrouter/openai/gpt-4o-mini` and gates PRs against `evals/baseline.json` (93.8%, must-pass 5/5, tolerance 3% from measured zero noise). Start at [`evals/README.md`](evals/README.md).
 
 **2026-12-06: Endpoint tests for the sidecar (TestClient + mocked Playwright/Firecrawl/LLM)**
@@ -161,9 +164,6 @@ Owner decision: a single app + sidecar doesn't need k8s. The repo now has PR che
 **2026-12-06: Step 5: deploy from GHCR to the Mac (branch `devops/deploy-local`)**
 `docker-compose.deploy.yml` runs the CI-pushed images (`image:` a SHA tag, no `build:`); `scripts/deploy.sh <sha>` pulls, `up -d --wait`, smoke-tests, records the good SHA in `.deploy/current_sha` and rolls back to it on failure. Verified: real deploy healthy, bad tag rolled back. Details in `docs/DEVOPS_PLAN.md`.
 
-
-**2026-12-05: Step 4: image workflow `.github/workflows/images.yml` (branch `devops/ci-images`)**
-PRs build both images on native amd64 + arm64 runners (no push). Pushes to `main` also run `docker compose up` + `scripts/docker-smoke-test.sh`, push per-arch tags to GHCR, then join them into multi-arch `:<sha>` and `:latest` (`ghcr.io/kevinguii/crawli-{web,sidecar}`). Runs in exercise mode with dummy Supabase values (no secrets set); the checklist for real use is in DEVOPS_PLAN "Before real prod". Details: [`docs/DEVOPS_PLAN.md`](DEVOPS_PLAN.md).
 
 
 ## Environment setup

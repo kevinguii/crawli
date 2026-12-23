@@ -1,4 +1,4 @@
-"""Lint the golden set: structure, and that labels and tags are true of the input.
+"""Lint the golden and held-out sets: structure, and that labels and tags are true of the input.
 
 A label the model can't see in its input, or a tag the page doesn't have,
 makes the eval measure the dataset instead of the model.
@@ -9,9 +9,11 @@ import pytest
 
 import listing_extraction as le
 from extractors import get_crawler_options
-from golden import EVALS_DIR, load_cases
+from golden import EVALS_DIR, HOLDOUT_PATH, load_cases
 
 CASES = load_cases()
+HOLDOUT = load_cases(HOLDOUT_PATH)
+ALL = CASES + HOLDOUT
 
 
 def model_input(case) -> le.CleanedPage:
@@ -33,17 +35,33 @@ def test_set_shape():
         assert (EVALS_DIR / c.fixture).exists(), c.id
 
 
-@pytest.mark.parametrize("case", [c for c in CASES if c.expected.price is not None], ids=lambda c: c.id)
+def test_holdout_shape():
+    assert 10 <= len(HOLDOUT) <= 30
+    assert not any(c.must_pass for c in HOLDOUT), "the held-out set is never gated"
+    assert not {c.id for c in HOLDOUT} & {c.id for c in CASES}
+    assert not {c.source_url for c in HOLDOUT} & {c.source_url for c in CASES}, "same page in both sets"
+    for c in HOLDOUT:
+        assert (EVALS_DIR / c.fixture).exists() and c.fixture.startswith("fixtures/holdout/"), c.id
+
+
+@pytest.mark.parametrize("case", [c for c in ALL if c.expected.price is not None], ids=lambda c: c.id)
 def test_expected_price_is_in_model_input(case):
+    # long_page cases included: the window now starts at the listing's title,
+    # so the price must be inside it (before that fix it fell past the cut).
     page = model_input(case)
-    in_input = bool(price_pattern(case.expected.price).search(page.text))
-    if "long_page" in case.tags:
-        assert not in_input, "long_page case: price should sit past the truncation point"
-    else:
-        assert in_input, f"label {case.expected.price} not visible in what the model reads"
+    assert price_pattern(case.expected.price).search(page.text), \
+        f"label {case.expected.price} not visible in what the model reads"
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda c: c.id)
+@pytest.mark.parametrize("case", [c for c in ALL if c.expected.price is not None], ids=lambda c: c.id)
+def test_expected_price_passes_check_price(case):
+    # check_price must never drop a correct price: that would cost accuracy
+    # on every page where the model was right.
+    listing, verdict = le.check_price({"price": case.expected.price}, model_input(case))
+    assert verdict == "grounded" and listing["price"] == case.expected.price
+
+
+@pytest.mark.parametrize("case", ALL, ids=lambda c: c.id)
 def test_tags_are_true_of_the_input(case):
     page = model_input(case)
     html = case.html()

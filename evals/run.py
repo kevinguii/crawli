@@ -44,7 +44,7 @@ sys.path.insert(0, str(EVALS_DIR))
 
 import listing_extraction as le  # noqa: E402  (production code under test)
 import tracing  # noqa: E402
-from golden import GOLDEN_PATH, load_cases  # noqa: E402
+from golden import SETS, load_cases  # noqa: E402
 from graders import grade_run  # noqa: E402
 
 RATE_LIMIT_BACKOFF_S = (10, 30, 60)
@@ -162,7 +162,7 @@ async def run_all(cases, *, model, api_key, k, concurrency, ctx):
 # ── aggregation ──────────────────────────────────────────────────────────────
 
 
-def summarize(cases, raw, *, gates, k, model, run_id, oracle, sha) -> dict:
+def summarize(cases, raw, *, gates, k, model, run_id, oracle, sha, case_set="golden") -> dict:
     per_case_budget = gates["per_case"]
     case_by_id = {c.id: c for c in cases}
     runs = defaultdict(lambda: [None] * k)
@@ -190,6 +190,8 @@ def summarize(cases, raw, *, gates, k, model, run_id, oracle, sha) -> dict:
             "clean_truncated": res.clean.truncated if res.clean else False,
             "scope": res.clean.scope if res.clean else None,
             "prompt_version": res.prompt_version,
+            "price_check": res.price_check,
+            "dropped_price": res.dropped_price,
             "trace_id": res.trace_id,
             "trace_url": tracing.trace_url(res.trace_id),
         }
@@ -240,8 +242,9 @@ def summarize(cases, raw, *, gates, k, model, run_id, oracle, sha) -> dict:
             "model": model,
             "oracle": oracle,
             "k": k,
+            "set": case_set,
             "n_cases": len(cases),
-            "golden_sha256": hashlib.sha256(GOLDEN_PATH.read_bytes()).hexdigest()[:12],
+            "golden_sha256": hashlib.sha256(SETS[case_set].read_bytes()).hexdigest()[:12],
             "prompt_versions": {c.platform: le.prompt_version(c.platform) for c in cases},
         },
         "summary": {
@@ -264,6 +267,8 @@ def summarize(cases, raw, *, gates, k, model, run_id, oracle, sha) -> dict:
             "tokens": {"prompt": prompt_tokens, "completion": completion_tokens,
                        "mean_per_run": round((prompt_tokens + completion_tokens) / max(1, len(all_runs)))},
             "cost_usd": round(sum(r["cost_usd"] for r in all_runs), 6),
+            # Prices check_price dropped to null, by verdict (model said X, page doesn't support X).
+            "prices_dropped": {v: sum(r["price_check"] == v for r in all_runs) for v in ("only_in_links", "not_on_page")},
             "runs": len(all_runs),
             "api_errors": len(all_runs) - len(valid_runs),
             "noise": {
@@ -286,7 +291,7 @@ def summarize(cases, raw, *, gates, k, model, run_id, oracle, sha) -> dict:
 
 def print_report(res: dict) -> None:
     s, m = res["summary"], res["meta"]
-    print(f"\nmodel={m['model']} k={m['k']} cases={m['n_cases']} git={m['git_sha']} run_id={m['run_id']}")
+    print(f"\nset={m['set']} model={m['model']} k={m['k']} cases={m['n_cases']} git={m['git_sha']} run_id={m['run_id']}")
     print(f"accuracy {s['accuracy']:.1%} (majority {s['accuracy_majority']:.1%}, "
           f"pass^{m['k']} {s['pass_pow_k']:.1%}, pass@{m['k']} {s['pass_at_k']:.1%})   "
           f"schema valid {s['schema_validity']:.1%} (first try {s['first_attempt_validity']:.1%})   "
@@ -297,6 +302,8 @@ def print_report(res: dict) -> None:
     n = s["noise"]
     print(f"noise: replicate scores {n['replicate_scores']} spread {n['spread']:.1%}   "
           f"accuracy std {n['accuracy_std']:.1%}   flaky {len(n['flaky_cases'])}")
+    d = s.get("prices_dropped", {})
+    print(f"check_price dropped: {d.get('only_in_links', 0)} only-in-links, {d.get('not_on_page', 0)} not-on-page")
     print("\nper tag:")
     for t, v in res["per_tag"].items():
         print(f"  {t:<22} {v['accuracy']:>7.1%}  (n={v['n_cases']})")
@@ -314,6 +321,8 @@ def main(argv=None) -> int:
     ap.add_argument("--model", required=True, help="litellm model string, or 'oracle'")
     ap.add_argument("--k", type=int, default=3, help="runs per case (default 3)")
     ap.add_argument("--concurrency", type=int, default=4)
+    ap.add_argument("--set", dest="case_set", choices=sorted(SETS), default="golden",
+                    help="golden (gated, default) or holdout (never tuned on, never gated)")
     ap.add_argument("--only", nargs="*", help="case ids or tags to run")
     ap.add_argument("--api-key-env", help="env var holding the API key (default: litellm's provider default)")
     ap.add_argument("--oracle-noise", type=float, default=0.0, help="oracle only: chance a price is wrong")
@@ -328,7 +337,7 @@ def main(argv=None) -> int:
     except ImportError:
         pass
 
-    cases = load_cases()
+    cases = load_cases(SETS[args.case_set])
     if args.only:
         cases = [c for c in cases if c.id in args.only or set(c.tags) & set(args.only)]
         if not cases:
@@ -354,7 +363,7 @@ def main(argv=None) -> int:
     raw = asyncio.run(run_all(cases, model=args.model, api_key=api_key, k=args.k, concurrency=args.concurrency,
                               ctx={"run_id": run_id, "git_sha": sha}))
     res = summarize(cases, raw, gates=load_gates(), k=args.k, model=args.model, run_id=run_id, oracle=oracle,
-                    sha=sha)
+                    sha=sha, case_set=args.case_set)
     tracing.flush()  # short-lived process: send buffered spans before exit
     res["meta"]["wall_time_s"] = round(time.perf_counter() - started, 1)
 

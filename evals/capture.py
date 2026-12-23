@@ -9,8 +9,9 @@ eval job does not install.
   # 2. save one listing page as a fixture (prints the structured-extractor
   #    output, used as the starting point for the case's expected values)
   python evals/capture.py page depop_dunk_discounted depop https://www.depop.com/products/...
-  # 3. re-run minimize/redaction over every saved fixture
-  python evals/capture.py redact-all
+  # 3. re-run minimize/redaction over every saved fixture, then rebuild the
+  #    mutated ones from their redacted bases (redact-all skips them)
+  python evals/capture.py redact-all && python evals/mutate.py
 
 What a fixture keeps and drops:
   - Kept: the rendered DOM and JSON-LD (so a reviewer can check the labels).
@@ -55,6 +56,14 @@ _SELLER_PATTERNS = [
     r"^/([A-Za-z0-9_.-]{3,})/feedback$",  # Grailed: /<username>/feedback
 ]
 _NOT_USERNAMES = {"products", "search", "category", "sell", "help", "login", "signup", "about", "shop"}
+# A relative one-segment link (Depop "/<user>/", Grailed "/<user>") is a
+# username only if the same word also stands alone as page text (the shop
+# name). That rule, not a list of site paths, keeps "/about" or "/trust" from
+# being "redacted" out of ordinary text.
+_RELATIVE_PROFILE = re.compile(r"^/([A-Za-z0-9_.-]{3,})/?$")
+_REVIEW_AUTHOR = re.compile(r"^by ([A-Za-z0-9_.-]{3,})$")          # Depop reviews
+_AT_HANDLE = re.compile(r"(?<![A-Za-z0-9_.])@([A-Za-z0-9_.]{3,})")  # "Reposhed from @x"
+_DISPLAY_NAME_SELECTORS = ["[data-testid='ItemDetailsSellerName']"]  # Mercari (may be a real name)
 
 
 async def render(url: str, *, wait_s: float = 5.0, headless: bool = True) -> tuple[int, str]:
@@ -82,11 +91,27 @@ def minimize(html: str) -> tuple[str, list[str]]:
     for tag in soup(["style", "svg", "noscript", "link", "iframe"]):
         tag.decompose()
     usernames = set()
+    # Visible text only: JSON-LD's "@context"/"@type" are not handles.
+    texts = {s.strip() for s in soup.find_all(string=True) if s.strip() and s.parent.name != "script"}
     for a in soup.find_all("a", href=True):
+        href = a["href"].split("?")[0]
         for pat in _SELLER_PATTERNS:
-            m = re.search(pat, a["href"].split("?")[0])
+            m = re.search(pat, href)
             if m and m.group(1).lower() not in _NOT_USERNAMES:
                 usernames.add(m.group(1))
+        m = _RELATIVE_PROFILE.match(href)
+        if m and m.group(1) in texts and m.group(1).lower() not in _NOT_USERNAMES:
+            usernames.add(m.group(1))
+    for t in texts:
+        m = _REVIEW_AUTHOR.match(t)
+        if m:
+            usernames.add(m.group(1))
+        usernames.update(h.rstrip(".") for h in _AT_HANDLE.findall(t))
+    for sel in _DISPLAY_NAME_SELECTORS:
+        for el in soup.select(sel):
+            if len(el.get_text(strip=True)) >= 3:
+                usernames.add(el.get_text(strip=True))
+    usernames.discard("seller_redacted")
     out = str(soup)
     for name in sorted(usernames, key=len, reverse=True):
         out = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", "seller_redacted", out)
@@ -122,10 +147,15 @@ async def cmd_page(case_id: str, platform: str, url: str, headless: bool = True)
 def cmd_redact_all() -> None:
     """Re-run minimize() (idempotent) over every saved fixture, e.g. after
     adding a seller-link pattern."""
-    for path in sorted(FIXTURES.glob("*.html.gz")):
+    for path in sorted(FIXTURES.glob("**/*.html.gz")):  # golden + holdout/
+        if "__" in path.name:
+            # Mutated fixtures (<base>__<mutation>): re-parsing would "repair" the
+            # deliberately broken HTML. Rebuild them from the redacted bases instead:
+            # python evals/mutate.py
+            continue
         html, names = minimize(gzip.decompress(path.read_bytes()).decode())
         path.write_bytes(gzip.compress(html.encode(), mtime=0))
-        print(f"{path.name}: {len(names)} username(s) redacted")
+        print(f"{path.relative_to(FIXTURES)}: {len(names)} username(s) redacted")
 
 
 if __name__ == "__main__":

@@ -319,6 +319,13 @@ def extract_stockx(html: str) -> Optional[dict]:
     og_image = soup.find("meta", property="og:image")
     image = og_image.get("content") if og_image else None
 
+    # Not a product page (bot check, error page): it has neither an Ask nor a
+    # product image. Without this, the Cloudflare page's <h1>stockx.com</h1>
+    # became a listing titled "stockx.com" that /scrape cached (eval case
+    # blocked_stockx). A real no-Ask page still has its og:image.
+    if not ask_text and not image:
+        return None
+
     # Distinguish "page didn't render" from "listing has no Ask".
     # If neither title nor price is present, the SPA likely hadn't painted,
     # return None so the caller falls back to LLM.
@@ -438,6 +445,13 @@ def extract_mercari(html: str) -> Optional[dict]:
     Status enum observed: "on_sale" (available), "trading" / "sold_out" (sold).
 
     Verified against m21075527136 (price=11000 cents = $110.00) on 2026-05-15.
+
+    Price = allInPrice, not price (2026-12-22). `price` is the seller's amount;
+    the item page and the search card both show `allInPrice`, which adds
+    Mercari's buyer-protection fee (3 of 3 live items: page $53.57 = allInPrice,
+    price 5144). Reading `price` here made the same item cost less on refresh
+    than in search, which reads as a price drop that never happened. Older
+    payloads without allInPrice fall back to price.
     """
     if not html:
         return None
@@ -463,7 +477,9 @@ def extract_mercari(html: str) -> Optional[dict]:
     if not item:
         return None
 
-    price_cents = item.get("price")
+    price_cents = item.get("allInPrice")
+    if not isinstance(price_cents, (int, float)):
+        price_cents = item.get("price")
     price = None
     if isinstance(price_cents, (int, float)):
         price = price_cents / 100.0

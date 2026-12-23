@@ -1,8 +1,9 @@
 import copy
+import json
 
 import pytest
 
-from compare import evaluate, render, slim
+from compare import evaluate, main, render, slim
 
 GATES = {"gate": {"min_schema_validity": 1.0, "accuracy_tolerance": 0.05,
                   "max_p95_latency_s": 20.0, "max_cost_usd": 0.5}}
@@ -93,3 +94,16 @@ def test_prompt_change_is_noted_and_report_renders():
 
 def test_slim_baseline_drops_raw_runs():
     assert "runs" not in slim(BASE)["cases"]["c0"]
+
+
+def test_holdout_run_is_never_gated_or_baselined(tmp_path):
+    # The held-out set must stay out of the tuning loop: no gate verdict, no baseline.
+    cur = copy.deepcopy(BASE)
+    cur["meta"]["set"] = "holdout"
+    assert not gate(evaluate(BASE, cur, GATES, allow_oracle=True), "valid_run")["ok"]
+
+    results, baseline = tmp_path / "results.json", tmp_path / "baseline.json"
+    results.write_text(json.dumps(cur))
+    assert main(["--results", str(results), "--baseline", str(baseline), "--update-baseline",
+                 "--allow-oracle"]) == 1
+    assert not baseline.exists()

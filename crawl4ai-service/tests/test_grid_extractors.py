@@ -274,3 +274,64 @@ def test_vinted_legacy_anchor_title_still_extracts():
     [row] = extract_vinted_grid(vinted_card(12, meta_on_anchor=True))
     assert (row["title"], row["size"], row["condition"]) == ("Kids Carhart Coat", "10", "Very good")
 
+
+
+# ── Depop ───────────────────────────────────────────────────────────────────
+
+
+def depop_card(slug, price, original=None, brand="Gildan", size="XXL", img="https://media-photos.depop.com/p/P0.jpg"):
+    # Current markup (verified 2026-12-22): data-product-card* attributes, CSS-Module
+    # classes `_<role>_<hash>`. A sale card adds an originalPrice span with a hidden label.
+    orig = (f'<span class="_priceValue_1iy2l_97 _originalPrice_1iy2l_102">'
+            f'<span class="_visuallyHidden_1iy2l_114">Full price </span>{original}</span>') if original else ""
+    return f"""
+    <li><div class="_wrapper_1iy2l_6" data-product-card="true">
+      <a class="BewhRW_unstyledLink" href="/products/{slug}/">
+        <div class="_media_1iy2l_25"><img alt="" src="{img}"></div>
+        <div class="_body_1iy2l_60" data-product-card-body="true">
+          <div class="_details_1iy2l_66" data-product-card-details="true">
+            <div class="_detailRow_1iy2l_71"><p class="_truncate_1iy2l_77">{brand}</p></div>
+            <p class="_truncate_1iy2l_77">{size}</p>
+          </div>
+          <div class="_prices_1iy2l_85" data-product-card-price="true"><div class="_priceRow_1iy2l_90">
+            <span class="_body-sm-bold_r8lx6_13 _priceValue_1iy2l_97">{price}</span>{orig}
+          </div></div>
+        </div>
+      </a>
+    </div></li>"""
+
+
+def legacy_depop_card(slug, price):
+    # 2026-08 markup: `styles-module__<hash>__<role>` classes, aria-description prices.
+    return f"""
+    <div class="styles-module__x1__productCardRoot">
+      <a href="/products/{slug}/"><img class="styles-module__x1___mainImage" src="https://media-photos.depop.com/p/L.jpg"></a>
+      <p class="styles-module__x1__brandName">Nike</p>
+      <p class="styles-module__x1__sizeAttributeText">M</p>
+      <p aria-description="Full price">$40.00</p>
+      <p aria-description="Discounted price">{price}</p>
+    </div>"""
+
+
+def test_depop_extracts_current_markup():
+    [row] = extract_search_grid("depop", depop_card("vintage_x-vintage-peter-frampton-band-tee-2ac2", "$11.19"))
+    assert row == {
+        "url": "https://www.depop.com/products/vintage_x-vintage-peter-frampton-band-tee-2ac2/",
+        "title": "Gildan vintage peter frampton band tee",
+        "price": 11.19,
+        "currency": "USD",
+        "isSold": False,
+        "condition": None,
+        "imageUrl": "https://media-photos.depop.com/p/P0.jpg",
+        "size": "XXL",
+    }
+
+
+def test_depop_sale_card_takes_current_not_original_price():
+    [row] = extract_search_grid("depop", depop_card("s-run-dmc-tee-3144", "$14.09", original="$16.45"))
+    assert row["price"] == 14.09
+
+
+def test_depop_legacy_markup_still_extracts():
+    [row] = extract_search_grid("depop", legacy_depop_card("s-nike-hoodie-ab12", "$30.00"))
+    assert (row["price"], row["size"], row["title"]) == (30.0, "M", "nike hoodie")
