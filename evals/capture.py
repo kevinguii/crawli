@@ -63,6 +63,10 @@ _NOT_USERNAMES = {"products", "search", "category", "sell", "help", "login", "si
 _RELATIVE_PROFILE = re.compile(r"^/([A-Za-z0-9_.-]{3,})/?$")
 _REVIEW_AUTHOR = re.compile(r"^by ([A-Za-z0-9_.-]{3,})$")          # Depop reviews
 _AT_HANDLE = re.compile(r"(?<![A-Za-z0-9_.])@([A-Za-z0-9_.]{3,})")  # "Reposhed from @x"
+# Depop product slugs start with the seller's username ("/products/<user>-<title>-<id>/"),
+# on every related-item card, in JSON-LD and URL-encoded in login redirects. The username
+# can't be told apart from the title, so the whole slug goes, except its last part.
+_DEPOP_SLUG = re.compile(r"(/products/|%2Fproducts%2F)[A-Za-z0-9_.-]*?([A-Za-z0-9_.]+)(?=[^A-Za-z0-9_.-]|$)", re.I)
 _DISPLAY_NAME_SELECTORS = ["[data-testid='ItemDetailsSellerName']"]  # Mercari (may be a real name)
 
 
@@ -115,6 +119,8 @@ def minimize(html: str) -> tuple[str, list[str]]:
     out = str(soup)
     for name in sorted(usernames, key=len, reverse=True):
         out = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", "seller_redacted", out)
+    if "depop.com" in out:
+        out = _DEPOP_SLUG.sub(r"\1seller_redacted-\2", out)
     return out, sorted(usernames)
 
 

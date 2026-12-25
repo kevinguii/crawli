@@ -36,6 +36,7 @@ SETS = {"golden": GOLDEN_PATH, "holdout": HOLDOUT_PATH}
 # ("decoy_price") can't silently create a new one-case tag.
 TAGS = {
     "blocked_page",          # bot check / error page: there is no listing
+    "conflicting_field",     # title/description states another size or condition than the listing's field
     "decoys_before_price",   # other items' prices appear before the listing's own price
     "discounted",            # an original / pre-drop price is shown next to the current one
     "fee_and_bid_decoys",    # fee-inclusive, last-sale and bid prices next to the ask (StockX)

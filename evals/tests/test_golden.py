@@ -86,3 +86,12 @@ def test_price_pattern():
     assert price_pattern(409.68).search("$409.68")
     assert not price_pattern(65).search("$650")
     assert not price_pattern(65).search("$16.65")
+
+
+@pytest.mark.parametrize("case", ALL, ids=lambda c: c.id)
+def test_no_seller_usernames_in_product_links(case):
+    # Checked on the raw fixture, not through capture.minimize: asking the
+    # redactor whether it missed anything is how this leak got through once.
+    if case.platform == "depop":
+        slugs = re.findall(r"(?:/products/|%2Fproducts%2F)([A-Za-z0-9_.-]+)", case.html())
+        assert slugs and all(re.fullmatch(r"seller_redacted-[A-Za-z0-9_.]+", s) for s in slugs)
