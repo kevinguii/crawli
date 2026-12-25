@@ -147,8 +147,11 @@ Fixed 2026-07-25 for the luxury set: `filterAuthentic()` in `app/api/compare/ref
 
 ## Recent changes
 
+**2026-12-24: Harder golden cases, model comparison, Depop link redaction (branch `evals/harder-golden`)**
+Golden set is now 40 cases (8 where the seller's text contradicts the listing's own field) and scores 95.0%, with two open size failures; gate tolerance is 2%. gpt-4o-mini stays after comparing three cheaper models. Usernames in Depop product links are redacted, with a test on the raw fixtures. Details: [`evals/README.md`](../evals/README.md).
+
 **2026-12-23: Fixture history cleaned; eval model pinned**
-The last 5 commits on `main` were rewritten so old eval fixtures are redacted too; hashes before `b608c9b` are unchanged, and older clones must re-clone or reset. The eval model is now the dated snapshot `gpt-4o-mini-2024-07-18` instead of the alias, so the provider can't silently move the baseline.
+The last 5 commits on `main` were rewritten to redact usernames from old eval fixtures (seller names in Depop product links were missed; current files are clean since 2026-12-24, history isn't, accepted as public listing data); hashes before `b608c9b` are unchanged, and older clones must re-clone or reset. The eval model is now the dated snapshot `gpt-4o-mini-2024-07-18` instead of the alias, so the provider can't silently move the baseline.
 
 **2026-12-22: Held-out eval set, price check, long-page window, three Tier 1/grid fixes (branch `evals/holdout-grounding`)**
 `evals/holdout.jsonl` (15 never-tuned pages, never gated) scores 93.3% vs golden 93.8%, so the prompt fixes generalized. `check_price` drops a model price the page doesn't show outside a link, and long pages are windowed at the listing title: golden 93.8% → 100%. Also fixed StockX block page parsed as a listing, Mercari Tier 1 price (`allInPrice`), Depop search grid (0 → 24 cards), and usernames left in fixtures. Details: [`evals/README.md`](evals/README.md).
@@ -158,10 +161,6 @@ Tier 2 extraction now runs through our own `crawl4ai-service/listing_extraction.
 
 **2026-12-06: Endpoint tests for the sidecar (TestClient + mocked Playwright/Firecrawl/LLM)**
 `crawl4ai-service/tests/test_endpoints.py` adds 7 tests that hit `/health`, `/scrape-search` and `/expand-query` over HTTP, with the browser render, Firecrawl and `litellm` replaced by `mocker.patch`. Closes the gap where all 48 existing tests were pure-function unit tests. Details: [`docs/DEVOPS_PLAN.md`](DEVOPS_PLAN.md) step 1.
-
-
-**2026-12-06: DevOps program closed after step 5; Kubernetes skipped**
-Owner decision: a single app + sidecar doesn't need k8s. The repo now has PR checks, GHCR images per SHA, and `scripts/deploy.sh <sha>` (deploy + rollback). Quickest way to run the archived app: `scripts/deploy.sh $(git rev-parse origin/main)` with a `.env`. See `docs/DEVOPS_PLAN.md`.
 
 ## Environment setup
 

@@ -1,15 +1,15 @@
 {
  "meta": {
-  "run_id": "20261223T225251-ea3a68",
-  "timestamp": "2026-12-23T22:53:50+00:00",
-  "git_sha": "c74c1cd",
+  "run_id": "20261225T065001-afd68a",
+  "timestamp": "2026-12-25T06:51:18+00:00",
+  "git_sha": "725c7f0-dirty",
   "tracing": true,
   "model": "openrouter/openai/gpt-4o-mini-2024-07-18",
   "oracle": false,
   "k": 3,
   "set": "golden",
-  "n_cases": 32,
-  "golden_sha256": "2e59e60a0080",
+  "n_cases": 40,
+  "golden_sha256": "93e1cf4923ad",
   "prompt_versions": {
    "depop": "6bc66e0f",
    "grailed": "5450453e",
@@ -21,13 +21,13 @@
    "vestiaire": "509d8fad",
    "vinted": "99bdf8dc"
   },
-  "wall_time_s": 60.2
+  "wall_time_s": 78.5
  },
  "summary": {
-  "accuracy": 1.0,
-  "accuracy_majority": 1.0,
-  "pass_pow_k": 1.0,
-  "pass_at_k": 1.0,
+  "accuracy": 0.95,
+  "accuracy_majority": 0.95,
+  "pass_pow_k": 0.95,
+  "pass_at_k": 0.95,
   "schema_validity": 1.0,
   "first_attempt_validity": 1.0,
   "must_pass": {
@@ -36,28 +36,28 @@
    "failed": []
   },
   "latency_s": {
-   "p50": 2.261,
-   "p95": 3.403,
-   "max": 6.02
+   "p50": 2.445,
+   "p95": 3.25,
+   "max": 5.857
   },
   "tokens": {
-   "prompt": 245274,
-   "completion": 9051,
-   "mean_per_run": 2649
+   "prompt": 311295,
+   "completion": 11717,
+   "mean_per_run": 2692
   },
-  "cost_usd": 0.026919,
+  "cost_usd": 0.0452,
   "prices_dropped": {
    "only_in_links": 3,
    "not_on_page": 0
   },
-  "runs": 96,
+  "runs": 120,
   "api_errors": 0,
   "noise": {
    "accuracy_std": 0.0,
    "replicate_scores": [
-    1.0,
-    1.0,
-    1.0
+    0.95,
+    0.95,
+    0.95
    ],
    "spread": 0.0,
    "flaky_cases": []
@@ -68,13 +68,17 @@
    "accuracy": 1.0,
    "n_cases": 5
   },
+  "conflicting_field": {
+   "accuracy": 0.7778,
+   "n_cases": 9
+  },
   "decoys_before_price": {
-   "accuracy": 1.0,
-   "n_cases": 14
+   "accuracy": 0.9474,
+   "n_cases": 19
   },
   "discounted": {
-   "accuracy": 1.0,
-   "n_cases": 13
+   "accuracy": 0.9444,
+   "n_cases": 18
   },
   "fee_and_bid_decoys": {
    "accuracy": 1.0,
@@ -94,7 +98,7 @@
   },
   "no_target_selector": {
    "accuracy": 1.0,
-   "n_cases": 3
+   "n_cases": 4
   },
   "non_english": {
    "accuracy": 1.0,
@@ -105,8 +109,8 @@
    "n_cases": 3
   },
   "sold_count_text": {
-   "accuracy": 1.0,
-   "n_cases": 6
+   "accuracy": 0.8571,
+   "n_cases": 7
   },
   "thousands_separator": {
    "accuracy": 1.0,
@@ -115,24 +119,24 @@
  },
  "per_platform": {
   "depop": {
-   "accuracy": 1.0,
-   "n_cases": 6
+   "accuracy": 0.8571,
+   "n_cases": 7
   },
   "ebay": {
    "accuracy": 1.0,
    "n_cases": 1
   },
   "grailed": {
-   "accuracy": 1.0,
-   "n_cases": 8
+   "accuracy": 0.9167,
+   "n_cases": 12
   },
   "mercari": {
    "accuracy": 1.0,
-   "n_cases": 3
+   "n_cases": 4
   },
   "poshmark": {
    "accuracy": 1.0,
-   "n_cases": 7
+   "n_cases": 9
   },
   "stockx": {
    "accuracy": 1.0,
@@ -274,7 +278,8 @@
    "must_pass": false,
    "tags": [
     "decoys_before_price",
-    "discounted"
+    "discounted",
+    "conflicting_field"
    ],
    "platform": "grailed"
   },
@@ -462,6 +467,90 @@
     "blocked_page"
    ],
    "platform": "vinted"
+  },
+  "grailed_unik_moto": {
+   "pass": false,
+   "pass_rate": 0.0,
+   "must_pass": false,
+   "tags": [
+    "decoys_before_price",
+    "conflicting_field"
+   ],
+   "platform": "grailed"
+  },
+  "grailed_bp_leather": {
+   "pass": true,
+   "pass_rate": 1.0,
+   "must_pass": false,
+   "tags": [
+    "decoys_before_price",
+    "discounted",
+    "conflicting_field"
+   ],
+   "platform": "grailed"
+  },
+  "grailed_hs_bomber": {
+   "pass": true,
+   "pass_rate": 1.0,
+   "must_pass": false,
+   "tags": [
+    "decoys_before_price",
+    "conflicting_field"
+   ],
+   "platform": "grailed"
+  },
+  "grailed_levis_canada": {
+   "pass": true,
+   "pass_rate": 1.0,
+   "must_pass": false,
+   "tags": [
+    "decoys_before_price",
+    "discounted",
+    "conflicting_field"
+   ],
+   "platform": "grailed"
+  },
+  "posh_levis_501xx": {
+   "pass": true,
+   "pass_rate": 1.0,
+   "must_pass": false,
+   "tags": [
+    "conflicting_field"
+   ],
+   "platform": "poshmark"
+  },
+  "posh_levis_skinny": {
+   "pass": true,
+   "pass_rate": 1.0,
+   "must_pass": false,
+   "tags": [
+    "discounted",
+    "conflicting_field"
+   ],
+   "platform": "poshmark"
+  },
+  "depop_levis_560": {
+   "pass": false,
+   "pass_rate": 0.0,
+   "must_pass": false,
+   "tags": [
+    "sold_count_text",
+    "discounted",
+    "conflicting_field"
+   ],
+   "platform": "depop"
+  },
+  "mercari_kobe_puffer": {
+   "pass": true,
+   "pass_rate": 1.0,
+   "must_pass": false,
+   "tags": [
+    "no_target_selector",
+    "decoys_before_price",
+    "discounted",
+    "conflicting_field"
+   ],
+   "platform": "mercari"
   }
  }
 }

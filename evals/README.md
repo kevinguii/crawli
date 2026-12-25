@@ -2,7 +2,7 @@
 
 Offline eval and merge gate for Crawli's Tier 2 LLM extraction
 (`crawl4ai-service/listing_extraction.py`: clean → prompt → LLM → parse/validate → check_price).
-It replays 32 saved listing pages through the **production code**, grades the
+It replays 40 saved listing pages through the **production code**, grades the
 output with deterministic code (no LLM judge), compares the result to a
 committed baseline, and blocks the PR if anything regresses. A separate
 15-page **held-out set** is never tuned on and never gated (see below).
@@ -39,7 +39,7 @@ harness itself, and `compare.py` refuses it as a baseline.
 
 | File | What it is |
 |---|---|
-| `golden.jsonl` | 32 cases: id, platform, fixture, `source` (real/mutated), tags, `must_pass`, `expected` |
+| `golden.jsonl` | 40 cases: id, platform, fixture, `source` (real/mutated), tags, `must_pass`, `expected` |
 | `holdout.jsonl` | 15 held-out cases, same format, `must_pass` always false |
 | `fixtures/*.html.gz`, `fixtures/holdout/` | Captured pages (scripts/styles stripped, usernames and seller display names redacted). `capture.py` made them, `mutate.py` derives the 4 mutated ones |
 | `golden.py` | Case schema (pydantic) and the closed tag vocabulary |
@@ -64,14 +64,15 @@ where it can (e.g. `long_page` ⇔ the cleaned text is truncated).
 
 | Tag | n | Tag | n |
 |---|---|---|---|
-| decoys_before_price | 14 | non_english | 3 |
-| discounted | 13 | fee_and_bid_decoys | 3 |
-| sold_count_text | 6 | no_target_selector | 3 |
+| decoys_before_price | 19 | non_english | 3 |
+| discounted | 18 | fee_and_bid_decoys | 3 |
+| sold_count_text | 7 | no_target_selector | 4 |
 | blocked_page | 5 | malformed_html | 2 |
+| conflicting_field | 9 | | |
 | sold | 3 | missing_field, long_page, thousands_separator | 1 each |
 
-Platforms: Grailed 8, Poshmark 7, Depop 6, StockX 4 (FR/DE pages + one block page), Mercari 3,
-eBay/ThredUp/Vestiaire/Vinted 1 each (real bot-check/error pages). 28 real pages, 4 mutated.
+Platforms: Grailed 12, Poshmark 9, Depop 7, StockX 4 (FR/DE pages + one block page), Mercari 4,
+eBay/ThredUp/Vestiaire/Vinted 1 each (real bot-check/error pages). 36 real pages, 4 mutated.
 
 **Must-pass** (5): `stockx_fr_chicago_lf` (lowest ask, not the fee-inclusive/last-sale/bid
 price), `posh_sold_coach_teri` (sold detection), `blocked_thredup` (no invented listing on a
@@ -107,6 +108,35 @@ pages had a borrowed-price trap, so the held-out set can't show it *helps* there
 100% is still optimistic for those two fixes. The one held-out failure is a new instance of
 failure mode 3 (row 5 below), deliberately left unfixed.
 
+### Harder cases (2026-12-24)
+
+At 100% the gate could only catch drops, so 8 real pages were added where the seller's title or
+description contradicts the marketplace's own field (tag `conflicting_field`). Labels come from the
+field and were written before any model output was seen. Golden went 100% → **95.0%** (38/40);
+held-out unchanged at 93.3%.
+
+- **Open failure:** `grailed_unik_moto` and `depop_levis_560` take the size from a "Size: ..." line in
+  the description. Rewording the size rule to forbid exactly that changed nothing (95.0% before and
+  after), so the edit was reverted. Next idea: a code check, as with `check_price` (row 4a).
+- **Condition (row 5) did not reproduce** on gpt-4o-mini in the 6 new cases whose title or
+  description states a different condition, so it stays unfixed.
+
+## Model comparison (2026-12-24)
+
+Same prompt, 40 golden cases, k=3, one flag changed:
+
+| Model | Accuracy | Must-pass | p50 / p95 | Cost/run | Flaky |
+|---|---|---|---|---|---|
+| `openai/gpt-4o-mini-2024-07-18` (current) | **95.0%** | 5/5 | 2.4 / 3.3 s | $0.045 | 0 |
+| `google/gemini-2.5-flash-lite` | 92.5% | 5/5 | **1.0 / 1.6 s** | $0.025 | 0 |
+| `mistralai/mistral-small-3.2-24b-instruct` | 77.5% | 4/5 | 4.2 / 8.2 s | $0.032 | 2 |
+| `openai/gpt-4.1-nano` | 68.3% | 5/5 | 1.3 / 1.9 s | $0.025 | 1 |
+
+Decision: keep gpt-4o-mini. Gemini is ~2.4x faster and ~44% cheaper but one case worse, which the gate
+would block. Caveats: the prompt was tuned on gpt-4o-mini, and some misses are strict grading rather
+than wrong answers ("Men's medium" for M, "Good" for "Good condition"), so other models are
+somewhat understated.
+
 ## Graders (why no LLM judge)
 
 Every graded field has one objectively right answer on the page, so code is
@@ -130,7 +160,7 @@ cheaper, deterministic, and can't drift or be talked into a wrong answer.
 | `valid_run` | any API error, or an oracle run | key/quota/outage: not a model result, fix infra and rerun |
 | `schema_validity` | any run ends without valid JSON (after the repair retry) | prompt/format change, model swap |
 | `must_pass` | a must-pass case flips pass → fail | a change broke a critical behaviour |
-| `accuracy` | accuracy drops more than 3 points below baseline | a broad regression |
+| `accuracy` | accuracy drops more than 2 points below baseline | a broad regression |
 | `p95_latency` | p95 > 8 s | slower model/provider, retries firing |
 | `cost` | full run > $0.10 | prompt bloat, pricier model, retries |
 
@@ -140,7 +170,8 @@ Measured on `openrouter/openai/gpt-4o-mini`, temperature 0, 2026-12-22.
 Re-run on the pinned snapshot `openrouter/openai/gpt-4o-mini-2024-07-18` on 2026-12-23: 100%, must-pass 5/5,
 0 flaky in 192 case-runs, p95 3.4 s. That is now the baseline and CI's `EVAL_MODEL`.
 
-- **Tolerance 3%.** Run-to-run noise was **zero**: 0 flaky cases in 576 case-runs (6 full
+- **Tolerance 2%** (3% until the set grew from 32 to 40 cases: one whole case is now 2.5%, so 3% would
+  have let it through; 2% allows 2 noise flips, 1.7%). The original 3% reasoning: Run-to-run noise was **zero**: 0 flaky cases in 576 case-runs (6 full
   runs × k=3 × 32 cases), and 0 pass/fail differences between two separate runs of the same
   prompt (the model's wording differed in 5/96 outputs; fuzzy grading absorbs that). Zero in
   576 trials bounds the per-run flip rate at ~0.5% (95%, rule of three), i.e. ≤ ~0.5 noise
@@ -238,6 +269,9 @@ Found outside the LLM (not in the score), all fixed 2026-12-22 with unit tests:
 - **Fixture redaction missed usernames** in relative profile links (`/<user>/`), review authors,
   `@handles` in text and Mercari seller display names: 24 distinct names in 10 golden fixtures already
   on `main`. `capture.minimize` now catches all four (tested); every fixture was re-redacted.
+- **...and that redaction still missed Depop product links**, whose slug starts with the seller's
+  username. Found 2026-12-24 by scanning raw fixtures instead of re-running the redactor. Slugs are now
+  replaced, and `test_no_seller_usernames_in_product_links` checks the raw files.
 
 ## Shortcuts and limits
 
@@ -249,6 +283,6 @@ Found outside the LLM (not in the score), all fixed 2026-12-22 with unit tests:
   use stealth tooling to get around bot checks.
 - 4 mutated cases, including the only `long_page` and `missing_field` cases; tags with n=1
   have per-tag scores that move in 100-point steps.
-- One model measured. Noise, latency and cost budgets must be re-measured on a model change.
+- Four models compared, but noise, latency and cost budgets are set for gpt-4o-mini only and must be re-measured on a model change.
 - Fixtures are point-in-time captures; the live sites will drift from them (that's intended:
   the eval tests the prompt, not the scraper).

@@ -11,8 +11,8 @@ max_total_tokens = 24000      # the 40k-char cap is up to ~20k tokens on dense p
 
 [gate]
 min_schema_validity = 1.0     # every run must end in schema-valid JSON
-accuracy_tolerance = 0.03     # max drop vs baseline. Noise measured 0 flips in 576 case-runs
-                              # (95% bound ~0.5%/run); 3% allows 2 noise flips (2.1%) but not one
-                              # whole case regressing (3/96 runs = 3.125%)
+accuracy_tolerance = 0.02     # max drop vs baseline. Noise measured 0 flips in 576 case-runs
+                              # (95% bound ~0.5%/run); 2% allows 2 noise flips (1.7%) but not one
+                              # whole case regressing (3/120 runs = 2.5%)
 max_p95_latency_s = 8.0       # observed p95 2.6-3.0s (6.3s before the schema-echo fix); ~3x
 max_cost_usd = 0.10           # observed $0.031-0.037 per full run (32 cases x k=3); ~3x
