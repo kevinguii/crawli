@@ -147,6 +147,9 @@ Fixed 2026-07-25 for the luxury set: `filterAuthentic()` in `app/api/compare/ref
 
 ## Recent changes
 
+**2026-12-25: Size and condition read from page fields (branch `evals/check-fields`)**
+`check_fields` overrides the model's size and condition with the marketplace's own fields on Grailed, Depop, Poshmark and Mercari. Golden 95.0% → 100%, closing the two size failures and the condition failure; gpt-4o-mini stays after rerunning the model comparison. Details: [`evals/README.md`](../evals/README.md).
+
 **2026-12-24: Harder golden cases, model comparison, Depop link redaction (branch `evals/harder-golden`)**
 Golden set is now 40 cases (8 where the seller's text contradicts the listing's own field) and scores 95.0%, with two open size failures; gate tolerance is 2%. gpt-4o-mini stays after comparing three cheaper models. Usernames in Depop product links are redacted, with a test on the raw fixtures. Details: [`evals/README.md`](../evals/README.md).
 
@@ -158,9 +161,6 @@ The last 5 commits on `main` were rewritten to redact usernames from old eval fi
 
 **2026-12-22: LLM eval harness + merge gate + Langfuse tracing (PR #9, merged)**
 Tier 2 extraction now runs through our own `crawl4ai-service/listing_extraction.py` (replacing crawl4ai's `LLMExtractionStrategy`), traced via `tracing.py` (no-op without `LANGFUSE_*` keys). `evals/` replays 32 captured pages k=3 through it on `openrouter/openai/gpt-4o-mini` and gates PRs against `evals/baseline.json` (93.8%, must-pass 5/5, tolerance 3% from measured zero noise). Start at [`evals/README.md`](evals/README.md).
-
-**2026-12-06: Endpoint tests for the sidecar (TestClient + mocked Playwright/Firecrawl/LLM)**
-`crawl4ai-service/tests/test_endpoints.py` adds 7 tests that hit `/health`, `/scrape-search` and `/expand-query` over HTTP, with the browser render, Firecrawl and `litellm` replaced by `mocker.patch`. Closes the gap where all 48 existing tests were pure-function unit tests. Details: [`docs/DEVOPS_PLAN.md`](DEVOPS_PLAN.md) step 1.
 
 ## Environment setup
 

@@ -261,3 +261,49 @@ def test_extract_listing_does_not_retry_permanent_api_errors(mocker):
 
     assert res.listing is None and res.attempts == 1 and res.retry_reasons == []
     assert fake.acompletion.await_count == 1
+
+
+# ── check_fields ─────────────────────────────────────────────────────────────
+
+GRAILED_HTML = """<html><body><main>
+<a href="/listings/2"><p class="x_metadata">US S<span>•</span>New</p></a>
+<p class="AbC_metadata">Men's US M / EU 48-50 / 2<span class="AbC_separator">•</span>Worn</p>
+<p>Seller Description</p><p>Size: 42 (21 x 24)</p><p>Condition: Used vintage</p>
+</main></body></html>"""
+DEPOP_HTML = """<html><body><main><div data-testid="productPrimaryAttributes">
+<p>Size 36"</p><span>•</span><p>Excellent condition</p><span>•</span><p>Levi's</p></div>
+<p>Size: 36x34</p></main></body></html>"""
+POSH_HTML = """<html><body><main><dl>
+<div class="item-details__row"><dt>Size</dt><dd><span>25</span><button>Size Chart</button></dd></div>
+<div class="item-details__row"><dt>Condition</dt><dd></dd></div></dl></main></body></html>"""
+MERCARI_HTML = """<html><body><p data-testid="ItemDetailsSize">Tall XXL</p>
+<span data-testid="ItemDetailsCondition"><p data-testid="ItemDetailsCondition">Like new</p></span></body></html>"""
+
+
+@pytest.mark.parametrize(("html", "platform", "fields"), [
+    (GRAILED_HTML, "grailed", {"size": "US M / EU 48-50 / 2", "condition": "Worn"}),  # not the linked card
+    (DEPOP_HTML, "depop", {"size": '36"', "condition": "Excellent condition"}),
+    (POSH_HTML, "poshmark", {"size": "25"}),            # an empty field is absent
+    (MERCARI_HTML, "mercari", {"size": "Tall XXL", "condition": "Like new"}),
+    (GRAILED_HTML, "stockx", {}),                       # platform without a reader
+    ("<html><body><p>Size: 42</p></body></html>", "grailed", {}),  # markup changed
+])
+def test_page_fields(html, platform, fields):
+    assert le.clean(html, platform).page_fields == fields
+
+
+def test_check_fields_replaces_description_values():
+    model = {"title": "Jacket", "price": 290.0, "size": "42", "condition": "Used"}
+    listing, replaced = le.check_fields(model, le.clean(GRAILED_HTML, "grailed"))
+    assert (listing["size"], listing["condition"]) == ("US M / EU 48-50 / 2", "Worn")
+    assert replaced == {"size": "42", "condition": "Used"}
+
+
+def test_check_fields_keeps_model_values_when_no_field_is_found():
+    model = {"title": "Jacket", "price": 290.0, "size": "42", "condition": "Used"}
+    assert le.check_fields(model, le.clean("<html><body><p>Jacket</p></body></html>", "grailed")) == (model, {})
+
+
+def test_check_fields_leaves_an_empty_listing_alone():
+    empty = {"title": None, "price": None, "size": None, "condition": None}
+    assert le.check_fields(empty, le.clean(GRAILED_HTML, "grailed")) == (empty, {})

@@ -19,6 +19,9 @@ Design notes:
     currency marker, outside any link (related-item cards are links to other
     listings). Otherwise it is dropped to null (check_price). A missing price
     costs one listing; a wrong one misleads a buyer.
+  - Size and condition have their own field on the page, so code reads that field
+    and it wins over the model, which sometimes copies a different size or
+    condition from the seller's description (check_fields).
 """
 from __future__ import annotations
 
@@ -108,6 +111,9 @@ class CleanedPage:
     # Price amounts written with a currency marker on the page, and whether any
     # occurrence sits outside a link: {amount: True if seen outside a link}.
     price_mentions: dict[float, bool] = field(default_factory=dict)
+    # The marketplace's own size/condition fields, read by code: {"size": "US M"}.
+    # A field that is empty or not found is absent.
+    page_fields: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -131,6 +137,8 @@ class ExtractionResult:
     # (another listing's price), "not_on_page" (invented), or None (no price).
     price_check: Optional[str] = None
     dropped_price: Optional[float] = None  # the model's price when check_price nulled it
+    # The model's size/condition where check_fields replaced it: {"size": "42"}.
+    replaced_fields: dict[str, Optional[str]] = field(default_factory=dict)
 
 
 # ── Step 1: clean ────────────────────────────────────────────────────────────
@@ -152,6 +160,7 @@ def clean(html: str, platform: str) -> CleanedPage:
     for tag in soup(_DROP_TAGS):  # also drops JSON-LD: Tier 1 already read it
         tag.decompose()
     mentions = _price_mentions(soup)
+    page_fields = read_page_fields(soup, platform)
 
     root, scope = None, "body"
     for selector in get_crawler_options(platform).get("target_elements", []):
@@ -185,11 +194,12 @@ def clean(html: str, platform: str) -> CleanedPage:
     truncated = raw_chars > MAX_CLEAN_CHARS
     start = _window_start(text, anchor, MAX_CLEAN_CHARS - len(header)) if truncated else 0
     page = CleanedPage(text=(header + text[start:])[:MAX_CLEAN_CHARS], scope=scope, truncated=truncated,
-                       raw_chars=raw_chars, window_start=start, price_mentions=mentions)
+                       raw_chars=raw_chars, window_start=start, price_mentions=mentions,
+                       page_fields=page_fields)
     tracing.update_span(
         input={"platform": platform, "html_chars": len(html or "")},
         output={"scope": scope, "chars": raw_chars, "truncated": truncated, "window_start": start,
-                "preview": page.text[:1500]},
+                "page_fields": page_fields, "preview": page.text[:1500]},
         level="WARNING" if truncated or scope == "body" else None,
     )
     return page
@@ -254,6 +264,45 @@ def _price_mentions(soup) -> dict[float, bool]:
                 break
             el = el.parent
     return found
+
+
+# Selectors use test ids or the readable half of a CSS-module class
+# ("BlytrG_metadata"): the hash half changes on every site build.
+_MAX_FIELD_CHARS = 40  # a longer "value" is a paragraph, not a field
+
+
+def _page_field_values(soup, platform: str) -> dict[str, str]:
+    if platform == "grailed":  # "Men's US M / EU 48-50 / 2 • Worn"
+        for el in soup.select('p[class*="_metadata"]'):
+            parts = el.get_text("").split("•")
+            if len(parts) == 2 and el.find_parent("a") is None:
+                return {"size": re.sub(r"^\s*(?:Wom|M)en['’]s\s+", "", parts[0]), "condition": parts[1]}
+    elif platform == "depop":  # "Size 36\"" • "Excellent condition" • brand
+        el = soup.select_one('[data-testid="productPrimaryAttributes"]')
+        parts = [p.strip() for p in el.get_text("\n").split("\n")] if el else []
+        return {
+            "size": next((p[5:] for p in parts if p.startswith("Size ")), ""),
+            "condition": next((p for p in parts if p == "Brand new" or p.endswith(" condition")), ""),
+        }
+    elif platform == "poshmark":  # <dt>Size</dt><dd>4 <button>Size Chart</button></dd>
+        out = {}
+        for row in soup.select(".item-details__row"):
+            parts = [s.strip() for s in row.find_all(string=True) if s.strip()]
+            if len(parts) >= 2 and parts[0] in ("Size", "Condition"):
+                out.setdefault(parts[0].lower(), parts[1])
+        return out
+    elif platform == "mercari":
+        found = {"size": soup.select_one('[data-testid="ItemDetailsSize"]'),
+                 "condition": soup.select_one('[data-testid="ItemDetailsCondition"]')}
+        return {name: el.get_text(" ") for name, el in found.items() if el is not None}
+    return {}
+
+
+def read_page_fields(soup, platform: str) -> dict[str, str]:
+    """The listing's own size and condition fields, or {} where the platform or
+    layout isn't covered (then the model's values stand)."""
+    values = {k: " ".join(v.split()) for k, v in _page_field_values(soup, platform).items()}
+    return {k: v for k, v in values.items() if 0 < len(v) <= _MAX_FIELD_CHARS}
 
 
 # ── Step 2: build the prompt ─────────────────────────────────────────────────
@@ -387,6 +436,26 @@ def check_price(listing: dict, page: CleanedPage) -> tuple[dict, Optional[str]]:
     return listing, verdict
 
 
+# ── Step 6: size and condition come from the page's own fields ───────────────
+
+
+@tracing.observe("check_fields", capture_input=False, capture_output=False)
+def check_fields(listing: dict, page: CleanedPage) -> tuple[dict, dict]:
+    """Page fields win over the model's size and condition. Returns (listing,
+    {field: the model's value} for each one replaced).
+
+    check_price can only drop a wrong price: it knows which prices are on the
+    page, not which is the right one. Here the right value is known, so replace.
+    A listing with no title and price is a blocked page and is left alone.
+    """
+    if is_empty_listing(listing):
+        return listing, {}
+    replaced = {k: listing.get(k) for k, v in page.page_fields.items()
+                if (listing.get(k) or "").strip().lower() != v.lower()}
+    tracing.update_span(input={"page_fields": page.page_fields}, output={"replaced": replaced})
+    return {**listing, **{k: page.page_fields[k] for k in replaced}}, replaced
+
+
 def is_empty_listing(listing: Optional[dict]) -> bool:
     """True when the model found no listing (blocked/error page): no title, no price."""
     return not listing or (listing.get("title") is None and listing.get("price") is None)
@@ -413,6 +482,7 @@ async def extract_listing(html: str, platform: str, *, model: str, api_key: Opti
         output={"listing": result.listing, "schema_valid": result.schema_valid, "error": result.error},
         metadata={"attempts": result.attempts, "retry_reasons": result.retry_reasons,
                   "price_check": result.price_check, "dropped_price": result.dropped_price,
+                  "replaced_fields": result.replaced_fields,
                   "first_attempt_valid": result.first_attempt_valid,
                   "prompt_tokens": result.prompt_tokens, "completion_tokens": result.completion_tokens,
                   "cost_usd": result.cost_usd, "latency_s": round(result.latency_s, 3)},
@@ -460,6 +530,7 @@ async def _extract_listing(html: str, platform: str, *, model: str, api_key: Opt
                 result.dropped_price = listing["price"]
                 log.warning("[llm-extract] %s: dropped price %s (%s)", platform, listing["price"],
                             result.price_check)
+            checked, result.replaced_fields = check_fields(checked, page)
             result.listing, result.schema_valid, result.error = checked, True, None
             result.first_attempt_valid = attempt == 1
             break
