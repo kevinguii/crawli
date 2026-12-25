@@ -8,6 +8,9 @@ specific change. Current state, open issues, and the newest five sessions are in
 
 ---
 
+**2026-12-06: DevOps program closed after step 5; Kubernetes skipped**
+Owner decision: a single app + sidecar doesn't need k8s. The repo now has PR checks, GHCR images per SHA, and `scripts/deploy.sh <sha>` (deploy + rollback). Quickest way to run the archived app: `scripts/deploy.sh $(git rev-parse origin/main)` with a `.env`. See `docs/DEVOPS_PLAN.md`.
+
 **2026-12-06: Step 5: deploy from GHCR to the Mac (branch `devops/deploy-local`)**
 `docker-compose.deploy.yml` runs the CI-pushed images (`image:` a SHA tag, no `build:`); `scripts/deploy.sh <sha>` pulls, `up -d --wait`, smoke-tests, records the good SHA in `.deploy/current_sha` and rolls back to it on failure. Verified: real deploy healthy, bad tag rolled back. Details in `docs/DEVOPS_PLAN.md`.
 
