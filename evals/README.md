@@ -1,7 +1,7 @@
 # Extraction evals
 
 Offline eval and merge gate for Crawli's Tier 2 LLM extraction
-(`crawl4ai-service/listing_extraction.py`: clean → prompt → LLM → parse/validate → check_price).
+(`crawl4ai-service/listing_extraction.py`: clean → prompt → LLM → parse/validate → check_price → check_fields).
 It replays 40 saved listing pages through the **production code**, grades the
 output with deterministic code (no LLM judge), compares the result to a
 committed baseline, and blocks the PR if anything regresses. A separate
@@ -105,8 +105,8 @@ Rules that keep it honest:
 Reading: 93.3% on unseen pages vs 93.8% on the tuning set, so the prompt fixes generalized.
 `check_price` dropped no correct price on unseen pages (no false positives), but none of the 15
 pages had a borrowed-price trap, so the held-out set can't show it *helps* there: the golden
-100% is still optimistic for those two fixes. The one held-out failure is a new instance of
-failure mode 3 (row 5 below), deliberately left unfixed.
+100% is still optimistic for those two fixes. The one held-out failure was a new instance of
+failure mode 3 (row 5 below), left unfixed until a golden case showed it too (2026-12-25).
 
 ### Harder cases (2026-12-24)
 
@@ -115,27 +115,47 @@ description contradicts the marketplace's own field (tag `conflicting_field`). L
 field and were written before any model output was seen. Golden went 100% → **95.0%** (38/40);
 held-out unchanged at 93.3%.
 
-- **Open failure:** `grailed_unik_moto` and `depop_levis_560` take the size from a "Size: ..." line in
-  the description. Rewording the size rule to forbid exactly that changed nothing (95.0% before and
-  after), so the edit was reverted. Next idea: a code check, as with `check_price` (row 4a).
-- **Condition (row 5) did not reproduce** on gpt-4o-mini in the 6 new cases whose title or
-  description states a different condition, so it stays unfixed.
+- `grailed_unik_moto` and `depop_levis_560` took the size from a "Size: ..." line in the description.
+  Rewording the size rule to forbid exactly that changed nothing (95.0% before and after), so the edit
+  was reverted and a code check added instead (next section).
+- **Correction (2026-12-25):** this section first said the condition failure (row 5) did not reproduce
+  here. It did: `grailed_unik_moto` also returned "Used" (description) for "Worn" (field). It was missed
+  because the report prints only the first failure of a case, and size came first.
 
-## Model comparison (2026-12-24)
+### Size and condition read by code (2026-12-25)
 
-Same prompt, 40 golden cases, k=3, one flag changed:
+`check_fields` reads the marketplace's own size and condition fields and uses them instead of the
+model's answer. `check_price` can only drop a wrong price; here the right value is known, so it replaces.
 
-| Model | Accuracy | Must-pass | p50 / p95 | Cost/run | Flaky |
-|---|---|---|---|---|---|
-| `openai/gpt-4o-mini-2024-07-18` (current) | **95.0%** | 5/5 | 2.4 / 3.3 s | $0.045 | 0 |
-| `google/gemini-2.5-flash-lite` | 92.5% | 5/5 | **1.0 / 1.6 s** | $0.025 | 0 |
-| `mistralai/mistral-small-3.2-24b-instruct` | 77.5% | 4/5 | 4.2 / 8.2 s | $0.032 | 2 |
-| `openai/gpt-4.1-nano` | 68.3% | 5/5 | 1.3 / 1.9 s | $0.025 | 1 |
+| gpt-4o-mini, k=3 | Golden | Held-out |
+|---|---|---|
+| Before | 95.0% | 93.3% |
+| + `check_fields` | **100.0%** | 100.0% |
 
-Decision: keep gpt-4o-mini. Gemini is ~2.4x faster and ~44% cheaper but one case worse, which the gate
-would block. Caveats: the prompt was tuned on gpt-4o-mini, and some misses are strict grading rather
-than wrong answers ("Men's medium" for M, "Good" for "Good condition"), so other models are
-somewhat understated.
+- Covers Grailed, Depop, Poshmark and Mercari. Where no field is found (other platforms, changed markup,
+  an empty field, Poshmark's second sold layout) the model's value stands, so a site redesign brings
+  the old behaviour back rather than breaking extraction.
+- `test_page_fields_match_labels` checks the reader against every labeled size and condition, with no LLM.
+- **The held-out 100% is not independent evidence for this fix**: the reader was written with the
+  held-out pages' markup in view, and that test runs on them. Fresh pages are needed to measure
+  generalization again. With both sets at 100%, the gate can again only catch drops.
+
+## Model comparison (2026-12-25)
+
+Same prompt and code checks, 40 golden cases, k=3, one flag changed. "Before" is the 2026-12-24 run
+without `check_fields`:
+
+| Model | Accuracy | Before | Must-pass | p50 / p95 | Cost/run | Flaky |
+|---|---|---|---|---|---|---|
+| `openai/gpt-4o-mini-2024-07-18` (current) | **100.0%** | 95.0% | 5/5 | 2.5 / 3.2 s | $0.044 | 0 |
+| `google/gemini-2.5-flash-lite` | 97.5% | 92.5% | 5/5 | **1.0 / 1.7 s** | $0.026 | 0 |
+| `mistralai/mistral-small-3.2-24b-instruct` | 90.0% | 77.5% | 4/5 | 3.6 / 8.4 s | $0.033 | 3 |
+| `openai/gpt-4.1-nano` | 87.5% | 68.3% | 5/5 | 1.4 / 2.5 s | $0.026 | 0 |
+
+Decision: keep gpt-4o-mini. Gemini is ~2.4x faster and ~41% cheaper but one case worse
+(`depop_frampton_tee`: a different title from the page), which the gate would block. The check narrowed
+every gap: work moved from the model to code makes the model choice matter less. Caveats: the prompt was
+tuned on gpt-4o-mini, and some misses are strict grading or latency/token budgets set for it.
 
 ## Graders (why no LLM judge)
 
@@ -234,7 +254,8 @@ metadata `run_id, case_id, git_sha, prompt_version, replicate`, version = prompt
 an `eval_pass` score. `results.json` stores each run's `trace_id` and `trace_url`.
 Raw HTML is never sent (too large); the cleaned text the model reads is. A `check_price` span
 records the price verdict; `results.json` stores it per run (`price_check`, `dropped_price`) and
-the summary counts drops (`prices_dropped`).
+the summary counts drops (`prices_dropped`). A `check_fields` span does the same for size and
+condition (`replaced_fields`: the model's value where the page field replaced it, including spelling-only differences).
 
 ## Failure modes found (build + first runs)
 
@@ -250,7 +271,7 @@ p95 6.3 s. After prompt fixes 1–3: 93.8%, 5/5, 100%, 3.0 s. After the code fix
 | 3 | **Value from the wrong source** | `grailed_performa_shirt`, `grailed_kapital_westerner` | Took "Limited Time Only · Offer · $262" over the $292 listing price; took "size 42" from the title over the size field (M) | Rules: asking price only (no offer/shipping/fee/other-item prices); size from the size field, not the title | `decoys_before_price` 78.6% → 92.9%, accuracy 87.5% → 93.8% |
 | 4a | **Prompt rule ignored: borrowed price** | `depop_skynyrd_tee__no_price` | With its own price removed, the model still returned a related item's ($8.05 / $12) despite an explicit rule. Prompting harder wasn't going to fix it | Code check after the model (`check_price`): keep a price only if the page shows it with a currency marker **outside a link**; related-item cards are links to other listings. Measured first: 27/27 labeled prices grounded, both decoys not. A distance-to-title rule was measured and rejected (own prices up to ~3.7k chars from the title, a decoy 106 chars away) | 0% → 100%; 0 correct prices dropped on golden or held-out |
 | 4b | **Price cut off on a long page** | `grailed_converse_turbodrk__long` | 4,000 recommendation cards ahead of the listing pushed its price past the 40k-char cut | Window starts 1k chars before the listing's title (`<h1>`, else the page `<title>`), not at the page top. Only pages over the cap change: the other 31 get byte-identical input | 0% → 100% |
-| 5 | **Value from the wrong source (again)** | `ho_grailed_arcteryx_softshell` (held-out) | Condition taken from the seller description ("good used") over the condition field ("Gently Used"): row 3's failure on a field row 3's rule doesn't cover | **Deliberately unfixed**: found only on the held-out set (see "Held-out set") | 0% (held-out) |
+| 5 | **Value from the wrong source (again)** | `ho_grailed_arcteryx_softshell` (held-out) | Condition taken from the seller description ("good used") over the condition field ("Gently Used"): row 3's failure on a field row 3's rule doesn't cover | Left unfixed until a golden case showed it (`grailed_unik_moto`), then fixed in code with the size failures: `check_fields` | 0% → 100% |
 
 Lesson from 1 → 1b: two cases also flipped on and off between unrelated prompt edits
 (`posh_sold_coach_teri`, `grailed_performa_shirt`), though never between replicates. Prompt
@@ -276,7 +297,7 @@ Found outside the LLM (not in the score), all fixed 2026-12-22 with unit tests:
 ## Shortcuts and limits
 
 - **Fixes were tuned on the same 32 cases they are scored on**, so the golden 100% is optimistic;
-  the held-out set (93.3%) is the honest number. It is small (15 pages, n≈3 per platform).
+  the held-out set (93.3% before `check_fields`, which was built with those pages in view) is the honest number. It is small (15 pages, n≈3 per platform).
   Labels were written before any model output was seen, on both sets.
 - Platform coverage is uneven: StockX US, Vinted, Vestiaire and eBay blocked our IP or
   fingerprint, so they appear only as block pages (StockX via its FR/DE pages). We did not

@@ -377,7 +377,7 @@ _scheduled_render(platform, url):
   │ listing_extraction.py (our code, not crawl4ai's │
   │ LLMExtractionStrategy since 2026-12-21):         │
   │ clean → prompt → litellm (JSON mode) → pydantic  │
-  │   → check_price                                  │
+  │   → check_price → check_fields                   │
   │ Scopes text to target_elements, falls back to    │
   │ <body>; drops scripts; pages over 40k chars are  │
   │ windowed from just before the listing's title    │
@@ -385,6 +385,8 @@ _scheduled_render(platform, url):
   │ check_price: model's price kept only if the page │
   │ shows it with a currency marker outside a link   │
   │ (related cards are links), else set to null      │
+  │ check_fields: size/condition come from the       │
+  │ page's own fields when found, not the model      │
   │ Reuses Tier 1's render (no second page load)     │
   │ Graded offline by evals/ (golden set + CI gate;  │
   │ held-out set, never gated)                       │

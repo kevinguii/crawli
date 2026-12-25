@@ -8,6 +8,9 @@ specific change. Current state, open issues, and the newest five sessions are in
 
 ---
 
+**2026-12-06: Endpoint tests for the sidecar (TestClient + mocked Playwright/Firecrawl/LLM)**
+`crawl4ai-service/tests/test_endpoints.py` adds 7 tests that hit `/health`, `/scrape-search` and `/expand-query` over HTTP, with the browser render, Firecrawl and `litellm` replaced by `mocker.patch`. Closes the gap where all 48 existing tests were pure-function unit tests. Details: [`docs/DEVOPS_PLAN.md`](DEVOPS_PLAN.md) step 1.
+
 **2026-12-06: DevOps program closed after step 5; Kubernetes skipped**
 Owner decision: a single app + sidecar doesn't need k8s. The repo now has PR checks, GHCR images per SHA, and `scripts/deploy.sh <sha>` (deploy + rollback). Quickest way to run the archived app: `scripts/deploy.sh $(git rev-parse origin/main)` with a `.env`. See `docs/DEVOPS_PLAN.md`.
 

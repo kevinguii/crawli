@@ -10,6 +10,7 @@ import pytest
 import listing_extraction as le
 from extractors import get_crawler_options
 from golden import EVALS_DIR, HOLDOUT_PATH, load_cases
+from graders import grade_field
 
 CASES = load_cases()
 HOLDOUT = load_cases(HOLDOUT_PATH)
@@ -59,6 +60,26 @@ def test_expected_price_passes_check_price(case):
     # on every page where the model was right.
     listing, verdict = le.check_price({"price": case.expected.price}, model_input(case))
     assert verdict == "grounded" and listing["price"] == case.expected.price
+
+
+FIELD_PLATFORMS = {"grailed", "depop", "poshmark", "mercari"}
+# Pages where a field is truly absent, or (posh_sold_coach_roll) laid out differently.
+NO_FIELD = {
+    ("posh_sold_coach_roll", "size"), ("posh_sold_coach_roll", "condition"),
+}
+
+
+@pytest.mark.parametrize("case", [c for c in ALL if c.platform in FIELD_PLATFORMS], ids=lambda c: c.id)
+def test_page_fields_match_labels(case):
+    # check_fields overrides the model, so a misread field would break right
+    # answers. Every labeled size/condition must be found and must match.
+    fields = model_input(case).page_fields
+    for name in ("size", "condition"):
+        expected = case.graded_fields.get(name)
+        if expected is None or (case.id, name) in NO_FIELD:
+            continue
+        ok, detail = grade_field(name, expected, fields.get(name))
+        assert ok, f"{name}: {detail}"
 
 
 @pytest.mark.parametrize("case", ALL, ids=lambda c: c.id)

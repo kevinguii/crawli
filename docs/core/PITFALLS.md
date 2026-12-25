@@ -465,6 +465,9 @@ Prompt sensitivity is much larger than sampling noise on gpt-4o-mini: 0 flaky ca
 **A rule the model keeps ignoring needs a code check, not a louder prompt (found 2026-12-22)**
 gpt-4o-mini kept returning a related item's price on a page with no own price, despite an explicit "never take a price from another item" rule. Fixed in code: `listing_extraction.check_price` keeps a price only if the page shows it with a currency marker outside a link. Measure a rule like this on every labeled price before adopting it: the first idea (distance from the title) would have dropped correct Mercari/StockX prices. Also: **never fix a failure found only on `evals/holdout.jsonl`**, or the held-out score stops meaning anything.
 
+**Size and condition come from page fields, not the model (2026-12-25)**
+Same lesson as above: gpt-4o-mini copied "Size: 42" from the seller's description over the size field, and rewording the prompt did nothing. `listing_extraction.check_fields` reads the field on Grailed, Depop, Poshmark and Mercari and overrides the model. If a site changes its markup the field is not found and the model's value is used silently: `page_fields` is empty on the `clean` trace span. When reading eval output, look at every failure of a case, not only the first one the report prints: that hid a condition failure behind a size failure.
+
 **Fixture redaction must catch relative profile links and display names**
 `evals/capture.py minimize` only matched absolute profile URLs, so Depop `/<user>/` links, review authors, `@handles` in text and Mercari seller display names stayed in public fixtures (fixed 2026-12-22). `redact-all` re-serializes HTML, which repairs the deliberately broken `__truncated` fixtures: it skips mutated fixtures, so run `python evals/mutate.py` after it.
 

@@ -1,8 +1,8 @@
 {
  "meta": {
-  "run_id": "20261225T065001-afd68a",
-  "timestamp": "2026-12-25T06:51:18+00:00",
-  "git_sha": "725c7f0-dirty",
+  "run_id": "20261225T184105-60bbbd",
+  "timestamp": "2026-12-25T18:42:23+00:00",
+  "git_sha": "1bdb110-dirty",
   "tracing": true,
   "model": "openrouter/openai/gpt-4o-mini-2024-07-18",
   "oracle": false,
@@ -21,13 +21,13 @@
    "vestiaire": "509d8fad",
    "vinted": "99bdf8dc"
   },
-  "wall_time_s": 78.5
+  "wall_time_s": 79.6
  },
  "summary": {
-  "accuracy": 0.95,
-  "accuracy_majority": 0.95,
-  "pass_pow_k": 0.95,
-  "pass_at_k": 0.95,
+  "accuracy": 1.0,
+  "accuracy_majority": 1.0,
+  "pass_pow_k": 1.0,
+  "pass_at_k": 1.0,
   "schema_validity": 1.0,
   "first_attempt_validity": 1.0,
   "must_pass": {
@@ -36,16 +36,16 @@
    "failed": []
   },
   "latency_s": {
-   "p50": 2.445,
-   "p95": 3.25,
-   "max": 5.857
+   "p50": 2.446,
+   "p95": 3.23,
+   "max": 6.734
   },
   "tokens": {
    "prompt": 311295,
-   "completion": 11717,
+   "completion": 11752,
    "mean_per_run": 2692
   },
-  "cost_usd": 0.0452,
+  "cost_usd": 0.04379,
   "prices_dropped": {
    "only_in_links": 3,
    "not_on_page": 0
@@ -55,9 +55,9 @@
   "noise": {
    "accuracy_std": 0.0,
    "replicate_scores": [
-    0.95,
-    0.95,
-    0.95
+    1.0,
+    1.0,
+    1.0
    ],
    "spread": 0.0,
    "flaky_cases": []
@@ -69,15 +69,15 @@
    "n_cases": 5
   },
   "conflicting_field": {
-   "accuracy": 0.7778,
+   "accuracy": 1.0,
    "n_cases": 9
   },
   "decoys_before_price": {
-   "accuracy": 0.9474,
+   "accuracy": 1.0,
    "n_cases": 19
   },
   "discounted": {
-   "accuracy": 0.9444,
+   "accuracy": 1.0,
    "n_cases": 18
   },
   "fee_and_bid_decoys": {
@@ -109,7 +109,7 @@
    "n_cases": 3
   },
   "sold_count_text": {
-   "accuracy": 0.8571,
+   "accuracy": 1.0,
    "n_cases": 7
   },
   "thousands_separator": {
@@ -119,7 +119,7 @@
  },
  "per_platform": {
   "depop": {
-   "accuracy": 0.8571,
+   "accuracy": 1.0,
    "n_cases": 7
   },
   "ebay": {
@@ -127,7 +127,7 @@
    "n_cases": 1
   },
   "grailed": {
-   "accuracy": 0.9167,
+   "accuracy": 1.0,
    "n_cases": 12
   },
   "mercari": {
@@ -469,8 +469,8 @@
    "platform": "vinted"
   },
   "grailed_unik_moto": {
-   "pass": false,
-   "pass_rate": 0.0,
+   "pass": true,
+   "pass_rate": 1.0,
    "must_pass": false,
    "tags": [
     "decoys_before_price",
@@ -530,8 +530,8 @@
    "platform": "poshmark"
   },
   "depop_levis_560": {
-   "pass": false,
-   "pass_rate": 0.0,
+   "pass": true,
+   "pass_rate": 1.0,
    "must_pass": false,
    "tags": [
     "sold_count_text",

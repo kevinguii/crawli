@@ -192,6 +192,7 @@ def summarize(cases, raw, *, gates, k, model, run_id, oracle, sha, case_set="gol
             "prompt_version": res.prompt_version,
             "price_check": res.price_check,
             "dropped_price": res.dropped_price,
+            "replaced_fields": res.replaced_fields,
             "trace_id": res.trace_id,
             "trace_url": tracing.trace_url(res.trace_id),
         }
