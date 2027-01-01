@@ -8,6 +8,9 @@ specific change. Current state, open issues, and the newest five sessions are in
 
 ---
 
+**2026-12-22: LLM eval harness + merge gate + Langfuse tracing (PR #9, merged)**
+Tier 2 extraction now runs through our own `crawl4ai-service/listing_extraction.py` (replacing crawl4ai's `LLMExtractionStrategy`), traced via `tracing.py` (no-op without `LANGFUSE_*` keys). `evals/` replays 32 captured pages k=3 through it on `openrouter/openai/gpt-4o-mini` and gates PRs against `evals/baseline.json` (93.8%, must-pass 5/5, tolerance 3% from measured zero noise). Start at [`evals/README.md`](evals/README.md).
+
 **2026-12-06: Endpoint tests for the sidecar (TestClient + mocked Playwright/Firecrawl/LLM)**
 `crawl4ai-service/tests/test_endpoints.py` adds 7 tests that hit `/health`, `/scrape-search` and `/expand-query` over HTTP, with the browser render, Firecrawl and `litellm` replaced by `mocker.patch`. Closes the gap where all 48 existing tests were pure-function unit tests. Details: [`docs/DEVOPS_PLAN.md`](DEVOPS_PLAN.md) step 1.
 

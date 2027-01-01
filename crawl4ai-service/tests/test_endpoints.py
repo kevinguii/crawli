@@ -207,6 +207,19 @@ def llm_on(mocker):
     mocker.patch.object(main, "resolve_llm", return_value=("gemini/gemini-2.5-flash-lite", "k"))
 
 
+def test_scrape_tier1_hit_is_returned_without_calling_the_llm(mocker, llm_on):
+    page = ('<html><script type="application/ld+json">{"@type": "Product", "name": "Levi 501", "offers": '
+            '{"price": "1,280.50", "priceCurrency": "USD"}}</script></html>')
+    mocker.patch.object(main, "_arun_with_retry", new=AsyncMock(return_value=rendered(page)))
+    fake = fake_llm_reply('{"title": "wrong", "price": 1}')
+    mocker.patch.dict(sys.modules, {"litellm": fake})
+
+    resp = client.post("/scrape", json={"url": "https://www.ebay.com/itm/1", "platform": "ebay"})
+
+    assert (resp.json()["result"]["title"], resp.json()["result"]["price"]) == ("Levi 501", 1280.5)
+    fake.acompletion.assert_not_awaited()
+
+
 def test_scrape_falls_back_to_llm_and_reuses_tier1_render(mocker, llm_on):
     render = mocker.patch.object(main, "_arun_with_retry", new=AsyncMock(return_value=rendered(LISTING_PAGE)))
     mocker.patch.object(main, "_try_structured_extract", return_value=None)  # Tier 1 miss

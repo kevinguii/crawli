@@ -1,11 +1,21 @@
 """Tier 1 (structured) extractors: listing-page HTML in, listing dict (or None) out.
 
 Hand-built minimal pages matching the markup each extractor's docstring
-documents, so a failure shows the whole input at a glance.
+documents, so a failure shows the whole input at a glance. Real saved pages
+are replayed in test_tier1_replay.py; eBay, ThredUp, Vestiaire, Vinted and
+Mercari have no usable saved page, so this file is their only Tier 1 coverage.
 """
 import json
 
-from structured_extractors import extract_mercari, extract_stockx
+import pytest
+
+from structured_extractors import (
+    extract_mercari,
+    extract_poshmark,
+    extract_stockx,
+    extract_structured,
+    extract_vinted,
+)
 
 # ── StockX ──────────────────────────────────────────────────────────────────
 
@@ -54,3 +64,94 @@ def test_mercari_price_is_the_all_in_price_the_page_shows():
 def test_mercari_falls_back_to_price_without_all_in_price():
     row = extract_mercari(mercari_page({"name": "Coach bag", "price": 11000, "status": "sold_out"}))
     assert (row["price"], row["isSold"]) == (110.0, True)
+
+
+# ── JSON-LD platforms ───────────────────────────────────────────────────────
+
+JSONLD_PLATFORMS = ["depop", "grailed", "poshmark", "ebay", "thredup", "vestiaire"]
+
+
+def jsonld_page(*nodes, body="") -> str:
+    scripts = "".join(f'<script type="application/ld+json">{json.dumps(n)}</script>' for n in nodes)
+    return f"<html><head>{scripts}</head><body>{body}</body></html>"
+
+
+def product(price="129.99", availability="InStock", **extra) -> dict:
+    offer = {"@type": "Offer", "priceCurrency": "USD", "availability": f"https://schema.org/{availability}",
+             "itemCondition": "https://schema.org/UsedCondition"}
+    if price is not None:
+        offer["price"] = price
+    return {"@type": "Product", "name": "Leather bag", "image": ["https://img/1.jpg"], "offers": offer, **extra}
+
+
+@pytest.mark.parametrize("platform", JSONLD_PLATFORMS)
+def test_jsonld_listing(platform):
+    # The body shows a different price: only the JSON-LD one may be returned.
+    html = jsonld_page({"@type": "BreadcrumbList"}, product(), body="<p>Similar items: $12.00</p>")
+    assert extract_structured(platform, html) == {
+        "title": "Leather bag", "price": "129.99", "currency": "USD", "isSold": False,
+        "condition": "Used", "imageUrl": "https://img/1.jpg", "size": None, "color": None,
+    }
+
+
+@pytest.mark.parametrize("platform", JSONLD_PLATFORMS)
+def test_jsonld_sold_listing_without_price_is_still_sold(platform):
+    row = extract_structured(platform, jsonld_page(product(price=None, availability="OutOfStock")))
+    assert (row["price"], row["isSold"]) == (None, True)
+
+
+@pytest.mark.parametrize("platform", JSONLD_PLATFORMS)
+def test_jsonld_without_price_or_sold_signal_falls_through_to_llm(platform):
+    assert extract_structured(platform, jsonld_page(product(price=None))) is None
+
+
+def test_jsonld_skips_a_broken_block_and_reads_graph():
+    html = ('<script type="application/ld+json">{"@type": "Product", oops</script>'
+            + jsonld_page({"@graph": [{"@type": "WebPage"}, product()]}))
+    assert extract_structured("ebay", html)["price"] == "129.99"
+
+
+def test_vestiaire_image_object():
+    html = jsonld_page(product(image=[{"@type": "ImageObject", "contentUrl": "https://img/v.jpg"}]))
+    assert extract_structured("vestiaire", html)["imageUrl"] == "https://img/v.jpg"
+
+
+def test_depop_ignores_brand_new_in_free_text():
+    html = jsonld_page(product(), body='<div data-testid="productPrimaryAttributes"><p>Size M</p>'
+                                       "<p>Good condition</p></div><p>Brand new</p>")
+    assert extract_structured("depop", html)["condition"] == "Used"
+
+
+# ── Poshmark without JSON-LD (legacy parser) ────────────────────────────────
+
+
+def legacy_poshmark_page(body="") -> str:
+    return ('<html><head><meta property="og:title" content="Wool coat"><meta property="og:type" content="product">'
+            # The sold-banner CSS rule is on every page, sold or not.
+            '<style>.listing__status-banner__title--sold{color:red}</style></head>'
+            f'<body><p class="h1"><span>$68</span><span>$180</span></p>{body}</body></html>')
+
+
+def test_poshmark_legacy_takes_listing_price_not_original_price():
+    row = extract_poshmark(legacy_poshmark_page())
+    assert (row["title"], row["price"], row["isSold"]) == ("Wool coat", "68", False)
+
+
+def test_poshmark_legacy_sold_banner():
+    row = extract_poshmark(legacy_poshmark_page('<div class="listing__status-banner__title--sold">Sold</div>'))
+    assert (row["price"], row["isSold"]) == ("68", True)
+
+
+# ── Vinted ──────────────────────────────────────────────────────────────────
+
+
+def test_vinted_takes_item_price_not_shipping_or_fee():
+    # camelCase currencyCode = shipping option; later currency_code prices = fee, total.
+    chunks = (r'\"price\":{\"amount\":\"40\",\"currencyCode\":\"CZK\"}'
+              r'\"price\":{\"amount\":\"32.25\",\"currency_code\":\"EUR\"}'
+              r'\"price\":{\"amount\":\"2.31\",\"currency_code\":\"EUR\"}')
+    row = extract_vinted('<html><head><meta property="og:title" content="Levi\'s 501 | Vinted">'
+                         '<meta property="og:image" content="https://img/v.jpg"></head>'
+                         f'<body><script>self.__next_f.push([1,"{chunks}"])</script></body></html>')
+    assert (row["title"], row["price"], row["currency"], row["imageUrl"]) == (
+        "Levi's 501", "32.25", "EUR", "https://img/v.jpg")

@@ -35,6 +35,24 @@ All 9 platforms use **Avenue A** (search-page extraction via `/scrape-search`, 0
 | Vestiaire | JSON-LD `Product` block (`ImageObject.contentUrl` for image) | |
 | ThredUp | JSON-LD `Product` block (via `/scrape`, not used in search path) | **Still broken** — unlike the search-grid path (fixed 2026-09-02, see above), the per-listing product page hard-blocks every render regardless of headless mode or a warmed session; hits at the HTTP tier, the Playwright tier, and even the LLM fallback (Playwright never gets past the block to hand the LLM real HTML) |
 
+### Tier 1 test coverage (2027-01-01)
+
+Runs in the required "Sidecar (ruff + pytest)" check on every PR. Plain pytest: same HTML in, same answer out.
+
+| Platform | Real saved pages (`test_tier1_replay.py`) | Hand-built pages (`test_structured_extractors.py`) |
+|---|---|---|
+| Grailed / Poshmark / Depop / StockX | 12 / 9 / 7 / 3, from the eval golden set | yes |
+| Mercari | none: capture stripped `__NEXT_DATA__` | yes |
+| eBay, ThredUp, Vestiaire, Vinted | block pages only (must return None) | yes, the only listing coverage |
+
+Hand-built pages check our parsing of the markup documented above, not that the live site still serves it.
+
+Found by the replay and fixed 2027-01-01:
+- **Depop condition**: its JSON-LD says `UsedCondition` even when the listing says "Brand new". Tier 1 now reads the page's attribute row (`productPrimaryAttributes`) for that.
+- **StockX color**: a product with no colorway has `"color": "--"`. Values without a letter or digit are now dropped.
+
+Not covered: a site changing its layout. Saved pages can't show that; it needs an alert on each platform's Tier 1 miss rate (not built, there is no live traffic since the archive).
+
 ## Color extraction coverage
 
 | Platform | Structured color? | Source | Fallback |
