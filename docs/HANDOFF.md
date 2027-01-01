@@ -147,6 +147,9 @@ Fixed 2026-07-25 for the luxury set: `filterAuthentic()` in `app/api/compare/ref
 
 ## Recent changes
 
+**2027-01-01: Tier 1 extractors tested against saved pages (branch `tests/tier1-replay`)**
+Tier 1 answers first in production but only StockX and Mercari had tests, and the eval gate covers Tier 2 only. 31 golden pages (Depop, Grailed, Poshmark, StockX) now replay through Tier 1 in the sidecar's pytest job, free and with no tolerance; the other five platforms have hand-built pages. Found two wrong non-price fields, left open as strict xfails. Details: [`docs/core/PLATFORM_STATUS.md`](core/PLATFORM_STATUS.md) "Tier 1 test coverage".
+
 **2026-12-25: Size and condition read from page fields (branch `evals/check-fields`)**
 `check_fields` overrides the model's size and condition with the marketplace's own fields on Grailed, Depop, Poshmark and Mercari. Golden 95.0% → 100%, closing the two size failures and the condition failure; gpt-4o-mini stays after rerunning the model comparison. Details: [`evals/README.md`](../evals/README.md).
 
@@ -158,9 +161,6 @@ The last 5 commits on `main` were rewritten to redact usernames from old eval fi
 
 **2026-12-22: Held-out eval set, price check, long-page window, three Tier 1/grid fixes (branch `evals/holdout-grounding`)**
 `evals/holdout.jsonl` (15 never-tuned pages, never gated) scores 93.3% vs golden 93.8%, so the prompt fixes generalized. `check_price` drops a model price the page doesn't show outside a link, and long pages are windowed at the listing title: golden 93.8% → 100%. Also fixed StockX block page parsed as a listing, Mercari Tier 1 price (`allInPrice`), Depop search grid (0 → 24 cards), and usernames left in fixtures. Details: [`evals/README.md`](evals/README.md).
-
-**2026-12-22: LLM eval harness + merge gate + Langfuse tracing (PR #9, merged)**
-Tier 2 extraction now runs through our own `crawl4ai-service/listing_extraction.py` (replacing crawl4ai's `LLMExtractionStrategy`), traced via `tracing.py` (no-op without `LANGFUSE_*` keys). `evals/` replays 32 captured pages k=3 through it on `openrouter/openai/gpt-4o-mini` and gates PRs against `evals/baseline.json` (93.8%, must-pass 5/5, tolerance 3% from measured zero noise). Start at [`evals/README.md`](evals/README.md).
 
 ## Environment setup
 
