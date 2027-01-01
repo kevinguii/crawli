@@ -148,7 +148,7 @@ Fixed 2026-07-25 for the luxury set: `filterAuthentic()` in `app/api/compare/ref
 ## Recent changes
 
 **2027-01-01: Tier 1 extractors tested against saved pages (branch `tests/tier1-replay`)**
-Tier 1 answers first in production but only StockX and Mercari had tests, and the eval gate covers Tier 2 only. 31 golden pages (Depop, Grailed, Poshmark, StockX) now replay through Tier 1 in the sidecar's pytest job, free and with no tolerance; the other five platforms have hand-built pages. Found two wrong non-price fields, left open as strict xfails. Details: [`docs/core/PLATFORM_STATUS.md`](core/PLATFORM_STATUS.md) "Tier 1 test coverage".
+Tier 1 answers first in production but only StockX and Mercari had tests, and the eval gate covers Tier 2 only. 31 golden pages (Depop, Grailed, Poshmark, StockX) now replay through Tier 1 in the sidecar's pytest job, free and with no tolerance; the other five platforms have hand-built pages. Found and fixed two wrong fields: Depop "Brand new" listings returned as Used, and StockX's `--` placeholder returned as a color. Details: [`docs/core/PLATFORM_STATUS.md`](core/PLATFORM_STATUS.md) "Tier 1 test coverage".
 
 **2026-12-25: Size and condition read from page fields (branch `evals/check-fields`)**
 `check_fields` overrides the model's size and condition with the marketplace's own fields on Grailed, Depop, Poshmark and Mercari. Golden 95.0% → 100%, closing the two size failures and the condition failure; gpt-4o-mini stays after rerunning the model comparison. Details: [`evals/README.md`](../evals/README.md).

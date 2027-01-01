@@ -116,6 +116,12 @@ def test_vestiaire_image_object():
     assert extract_structured("vestiaire", html)["imageUrl"] == "https://img/v.jpg"
 
 
+def test_depop_ignores_brand_new_in_free_text():
+    html = jsonld_page(product(), body='<div data-testid="productPrimaryAttributes"><p>Size M</p>'
+                                       "<p>Good condition</p></div><p>Brand new</p>")
+    assert extract_structured("depop", html)["condition"] == "Used"
+
+
 # ── Poshmark without JSON-LD (legacy parser) ────────────────────────────────
 
 

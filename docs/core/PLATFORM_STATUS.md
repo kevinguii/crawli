@@ -47,9 +47,9 @@ Runs in the required "Sidecar (ruff + pytest)" check on every PR. Plain pytest: 
 
 Hand-built pages check our parsing of the markup documented above, not that the live site still serves it.
 
-Open, each pinned by a strict `xfail` (fixing it turns the test red until the marker is removed):
-- **Depop condition**: its JSON-LD says `UsedCondition` even when the listing says "Brand new", so Tier 1 returns "Used".
-- **StockX color**: a product with no colorway has `"color": "--"`, returned as-is.
+Found by the replay and fixed 2027-01-01:
+- **Depop condition**: its JSON-LD says `UsedCondition` even when the listing says "Brand new". Tier 1 now reads the page's attribute row (`productPrimaryAttributes`) for that.
+- **StockX color**: a product with no colorway has `"color": "--"`. Values without a letter or digit are now dropped.
 
 Not covered: a site changing its layout. Saved pages can't show that; it needs an alert on each platform's Tier 1 miss rate (not built, there is no live traffic since the archive).
 

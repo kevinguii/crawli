@@ -71,17 +71,12 @@ def coarse(condition: str) -> str:
     return "New" if condition.lower().startswith(("new", "brand new")) else "Used"
 
 
-@pytest.mark.parametrize("case", [
-    pytest.param(c, id=c.id, marks=[pytest.mark.xfail(
-        strict=True, reason="known bug: Depop's JSON-LD says UsedCondition on a 'Brand new' listing",
-    )] if c.id == "depop_dunk_pink" else [])
-    for c in REPLAY if c.expected.condition is not None
-])
+@pytest.mark.parametrize("case", [c for c in REPLAY if c.expected.condition is not None], ids=lambda c: c.id)
 def test_tier1_condition_agrees_with_label(case):
+    # depop_dunk_pink: "Brand new" on the page, UsedCondition in the JSON-LD.
     assert tier1(case).condition == coarse(case.expected.condition)
 
 
-@pytest.mark.xfail(strict=True, reason="known bug: StockX's '--' (no colorway) placeholder is returned as a color")
 def test_stockx_placeholder_color_is_dropped():
     case = next(c for c in REPLAY if c.id == "stockx_de_chicago_low")
     assert tier1(case).color is None

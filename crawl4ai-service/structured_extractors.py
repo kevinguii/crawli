@@ -153,9 +153,12 @@ def _extract_color_from_product(product: dict) -> Optional[str]:
     ThredUp's search-grid JSON-LD also carries a direct "color" field
     ("Black", etc). Same dual-shape pattern as size: check the direct field,
     then additionalProperty.
+
+    A value with no letter or digit is a placeholder, not a color: StockX
+    sends "--" for products without a colorway.
     """
     raw = product.get("color")
-    if isinstance(raw, str) and raw.strip():
+    if isinstance(raw, str) and re.search(r"\w", raw):
         return raw.strip()
 
     additional = product.get("additionalProperty")
@@ -166,7 +169,7 @@ def _extract_color_from_product(product: dict) -> Optional[str]:
             name = prop.get("name", "")
             if isinstance(name, str) and name.lower() == "color":
                 val = prop.get("value")
-                if isinstance(val, str) and val.strip():
+                if isinstance(val, str) and re.search(r"\w", val):
                     return val.strip()
 
     return None
@@ -255,11 +258,19 @@ def _jsonld_product_color(soup: BeautifulSoup) -> Optional[str]:
 def extract_depop(html: str) -> Optional[dict]:
     """Depop emits <script type='application/ld+json'> with @type=Product
     and offers.price = listing price (verified against jeff250-* on 2026-05-15).
+
+    Its itemCondition says UsedCondition even on a "Brand new" listing, so the
+    page's own attribute row (size, condition, brand) decides New. Only that row
+    is read: sellers and reviewers also write "brand new" in free text.
     """
     if not html:
         return None
     soup = BeautifulSoup(html, "lxml")
-    return _extract_from_jsonld(soup)
+    row = _extract_from_jsonld(soup)
+    attributes = soup.select_one("[data-testid='productPrimaryAttributes']")
+    if row and attributes and "Brand new" in attributes.stripped_strings:
+        row["condition"] = "New"
+    return row
 
 
 def extract_grailed(html: str) -> Optional[dict]:
